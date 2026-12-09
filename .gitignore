@@ -1,11 +1,26 @@
+# Build output
 /target
 /tools
 /web/src/wasm
 node_modules
 dist
-web/.shots
-web/.hallmark/shots
-web/.taste-skill
+
+# Local notes, plans and design-tool output
+PLAN.md
+NOTES.md
+notes/
+skills-lock.json
 .agents/
+.claude/
+.shots/
 .hallmark/
+.taste-skill/
+.impeccable/
+web/.shots/
 web/.hallmark/
+web/.taste-skill/
+web/.impeccable/
+
+# Local environment
+.env
+.env.*

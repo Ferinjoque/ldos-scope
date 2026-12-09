@@ -1,5 +1,5 @@
 //! The device bond list, built from one cell's pattern, against the
-//! all-pairs scan it replaced: same bonds, same order.
+//! all-pairs scan: same bonds, same order.
 
 use negf_core::{Device, Potential, UnitCell};
 

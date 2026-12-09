@@ -259,7 +259,7 @@ impl Device {
         let (onsite, vacancy) = potential.sample_with_edges(&positions, length, &edge);
 
         // The bond pattern is the same in every cell: find it once, then
-        // repeat it, in the same order the per-cell scan used to give.
+        // repeat it, in the order a per-cell scan gives.
         let zero = c64::new(0.0, 0.0);
         let mut pattern = Vec::new();
         for i in 0..n {

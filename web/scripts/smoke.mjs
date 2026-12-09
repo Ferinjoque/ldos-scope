@@ -114,7 +114,7 @@ try {
     return `valuenow ${v}`;
   });
 
-  // v2 features, on a fresh zigzag page. The first page closes so the two
+  // Feature checks, on a fresh zigzag page. The first page closes so the two
   // do not share the CPU.
   await page.close();
   const z = await browser.newPage();

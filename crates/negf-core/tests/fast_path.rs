@@ -1,5 +1,5 @@
 //! The interface-only sweep in `Solver::solve` and `Solver::transmission`
-//! against the dense reference it replaced, over many random devices.
+//! against a dense reference sweep, over many random devices.
 
 use negf_core::{Device, Gate, Potential, Solver, UnitCell, DEFAULT_ETA};
 

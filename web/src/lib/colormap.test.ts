@@ -27,7 +27,7 @@ describe('cssGradient', () => {
 });
 
 
-// The definition colourScale replaced, kept here as the reference.
+// The full sort, as a reference for colourScale.
 function reference(values: ArrayLike<number>, vacancies: ArrayLike<number>): number {
   const live: number[] = [];
   for (let i = 0; i < values.length; i++) if (!vacancies[i]) live.push(values[i]);

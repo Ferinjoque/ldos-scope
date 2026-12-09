@@ -1,57 +1,126 @@
-# ldos-scope
+<h1><img src="web/brand/mark.svg" width="34" height="32" alt="" valign="middle"> ldos-scope</h1>
 
-Quantum transport through graphene nanoribbons and nanowires, solved in the browser. Pick a device and the page computes its transmission T(E) and the local density of states on every atom. Drag the energy cursor and the atoms recolour to show where the electrons sit at that energy.
+[![CI](https://github.com/Ferinjoque/ldos-scope/actions/workflows/ci.yml/badge.svg)](https://github.com/Ferinjoque/ldos-scope/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-informational)](LICENSE.md)
+[![Rust](https://img.shields.io/badge/Rust-2024%20edition-b7410e?logo=rust)](crates)
+[![WebAssembly](https://img.shields.io/badge/WebAssembly-SIMD-654ff0?logo=webassembly&logoColor=white)](crates/negf-wasm)
 
-The solver is Rust compiled to WebAssembly and runs in Web Workers in the tab. There is no server and nothing to install.
+Quantum transport through graphene ribbons and nanowires, solved in your browser tab. Pick a device and ldos-scope computes its transmission T(E) and the local density of states on every atom. Drag the energy cursor and the atoms recolour to show where the electrons sit at that energy.
 
-## What it computes
+![Dragging the energy cursor up a zigzag ribbon. The edge rows darken near zero energy and the bulk fills in as the cursor crosses each lead band.](docs/media/energy.gif)
 
-The model is orthogonal tight-binding with one orbital per atom and nearest-neighbour hopping. The devices are a zigzag ribbon, an armchair ribbon and a simple-cubic wire, each between two clean semi-infinite leads. On top of that you can add a smooth gate barrier, Anderson disorder with a seed, and vacancies.
+There is no server and nothing to install. The solver runs in Web Workers next to the page, so a sweep of 241 energies over a 1,120-atom ribbon takes about 0.6 s, and you can change the device while you watch.
 
-For each energy the solver runs a recursive Green's function sweep along the device. Lead self-energies come from Lopez Sancho decimation. One sweep gives the transmission, the total DOS and the LDOS on every atom. The lead bands come from H(k) = H00 + H01 e^{ik} + h.c.
+## What you can do with it
 
-Decimation loses precision where a lead band is flat or folds at a commensurate energy (E = 0 in a chain) if the broadening is tiny. The leads therefore use eta = 1e-5 eV while the device uses 1e-9.
+Every setting solves while you drag it. Raise a gate barrier in the middle of an armchair ribbon and watch T(E) open a gap and the states fade under the barrier.
 
-## Speed
+![Dragging the gate slider on an armchair ribbon. The transmission curve reshapes as the barrier rises.](docs/media/gate.gif)
 
-One energy on a 4,000-atom zigzag ribbon takes 17.5 ms natively and 38 ms in WebAssembly with SIMD on one thread. A 5,000-atom cubic wire with 100 atoms per cell takes 115 ms and 400 ms, because the cost grows with the cube of the cell size. The page spreads the 241 energies of a sweep across one worker per spare core, and the energy under the cursor is solved first.
+Switch on the scissors and click atoms to remove them. Each cut re-solves the device, and the transmission of a narrow zigzag ribbon drops as its one channel is blocked.
 
-## Tests
+![Removing atoms one by one from a narrow zigzag ribbon with the scissors tool.](docs/media/cut.gif)
 
-`crates/negf-core/tests/physics.rs` checks results with known answers:
+Colour the device by bond current instead of density and the arrows show the electrons flowing around a vacancy. A third view shows the density of one transmission eigenchannel at a time.
 
-- a 1D chain has T = 1 inside the band and 0 outside, and its LDOS matches the bulk formula;
-- a clean wire's T(E) counts the open transverse modes;
-- a zigzag ribbon has one channel near E = 0;
-- armchair ribbons follow the metallic and gapped width families;
-- a mirrored device has the same T.
+![The current view on an armchair ribbon with one atom removed. Arrows bend around the hole as the energy changes.](docs/media/current.gif)
 
-`crates/negf-core/tests/cross_check.rs` builds the whole device Hamiltonian as one dense matrix, inverts it directly and compares T and the LDOS with the recursive solver, with disorder, gates and vacancies switched on. They agree to 1e-6 relative.
+The rest is in the panels and menus. You can add Anderson disorder, random vacancies, edge roughness, second-neighbour hopping and a perpendicular magnetic field. You can average over disorder samples to get a localisation length, or set a temperature and bias to read off the conductance, the current and the Fano factor. Pin up to three curves to compare them, and export the plot as PNG or SVG and the curves or atoms as CSV. Six worked examples in the menu go from conductance steps to quantum Hall edges. The whole state lives in the URL, so a link reopens the same device at the same energy.
 
-The web app has unit tests (Vitest) and a headless smoke test that loads the page, steps the energy, switches devices and restores a shared URL.
+## Quick start
 
-## Build
-
-You need Rust with the `wasm32-unknown-unknown` target, Node 22 and pnpm.
+You need Rust with the `wasm32-unknown-unknown` target, Node 22 or later and pnpm.
 
 ```sh
-cargo test -p negf-core            # solver tests
-cargo run --release -p negf-core --example bench
-
+rustup target add wasm32-unknown-unknown
 cd web
 pnpm install
-pnpm wasm                          # builds the solver into web/src/wasm
-pnpm dev                           # http://localhost:5173
-pnpm test && pnpm check
-pnpm smoke http://localhost:5173/  # with the dev server running
+pnpm wasm        # builds the solver into web/src/wasm
+pnpm dev         # opens on http://localhost:5173
 ```
 
 `pnpm wasm` downloads the wasm-bindgen CLI that matches `Cargo.lock` into `tools/` on its first run.
 
+### Hosting your own copy
+
+`pnpm build` writes a static site to `web/dist` that any static host can serve, from GitHub Pages to a folder on a lab server. Tagged releases carry a ready-built zip of it. If you know the address it will live at, set it when you build so the page gets a canonical link and share cards with absolute URLs.
+
+```sh
+VITE_SITE_URL=https://example.edu/ldos-scope/ pnpm build
+```
+
+## How it works
+
+Each device is an orthogonal tight-binding model with one orbital per atom. Atoms within the nearest-neighbour distance are coupled by a hopping t (−2.7 eV for graphene, −1 eV for the cubic wire), and an optional second-neighbour hopping t′ can be added. The device sits between two clean semi-infinite leads made of the same unit cell. A magnetic field B along z enters through the Peierls phase, so the hopping from atom i to atom j picks up exp(iθ) with θ = −(e/ħ) B (y<sub>i</sub> + y<sub>j</sub>)/2 (x<sub>j</sub> − x<sub>i</sub>). The onsite energies add a smooth gate barrier, Anderson disorder drawn uniformly from [−W/2, W/2], and vacancies, which are modelled as a 10<sup>5</sup> eV onsite energy so every slice keeps its size.
+
+For each energy the solver finds the retarded Green's function
+
+$$G(E) = \left[(E + i\eta) I - H - \Sigma_L(E) - \Sigma_R(E)\right]^{-1}$$
+
+with a recursive sweep along the device, one cell at a time, so the cost grows linearly with length and with the cube of the cell size. The lead self-energies come from Lopez Sancho decimation of the semi-infinite lead. From one sweep it reads off
+
+$$T(E) = \mathrm{Tr}\left[\Gamma_L\, G\, \Gamma_R\, G^\dagger\right], \qquad \Gamma_{L,R} = i\left(\Sigma_{L,R} - \Sigma_{L,R}^\dagger\right), \qquad \rho_i(E) = -\frac{1}{\pi}\,\mathrm{Im}\, G_{ii}(E).$$
+
+The device uses η = 10<sup>−9</sup> eV. The leads use at least 10<sup>−5</sup> eV, because decimation loses precision near commensurate energies when η is tiny. The lead bands on the left of the plot come from H(k) = H<sub>00</sub> + H<sub>01</sub>e<sup>ik</sup> + h.c.
+
+Bond currents and eigenchannels come from a second pass at the energy under the cursor. Currents are normalised to the flux of a state injected from the left lead, so they sum to T(E) across any plane through the device. Transmission eigenvalues are the eigenvalues of the transmission matrix t<sup>†</sup>t, which add up to T(E), and each channel's density is the density of its scattering state. The measures follow from T(E) and the channels. The conductance is G = (2e²/h) ∫ T(E) (−∂f/∂E) dE, the current at bias V is I = (2e/h) ∫ T(E) [f(E − μ − eV/2) − f(E − μ + eV/2)] dE using the zero-bias T(E), the Fano factor is Σ T<sub>n</sub>(1 − T<sub>n</sub>) / Σ T<sub>n</sub>, and the localisation length ξ comes from ⟨ln T⟩ = −2L/ξ averaged over disorder samples.
+
+The solver is pure Rust on [faer](https://github.com/sarah-quinones/faer-rs) and builds unchanged for native targets and for WebAssembly with SIMD. The page splits the energies of a sweep across one worker per spare core and solves the energy under the cursor first. Each worker caches the lead self-energies, so changing a gate or cutting an atom only re-runs the device sweep.
+
+## Benchmarks
+
+These come from `pnpm bench`, which drives a production build in headless Chrome the way a visitor would. They were measured on an Intel Core Ultra 7 258V laptop with 8 cores and its built-in Arc 140V GPU. Each sweep is 241 energies.
+
+| Device | Atoms | Full sweep | Re-sweep after a gate change |
+| --- | ---: | ---: | ---: |
+| Zigzag ribbon, default | 1,120 | 0.6 s | 0.2 s |
+| Armchair ribbon, default | 816 | 0.6 s | 0.1 s |
+| Nanowire, default | 750 | 0.5 s | 0.1 s |
+| Zigzag ribbon, largest | 12,000 | 5.8 s | 6.0 s |
+| Armchair ribbon, largest | 16,000 | 17.2 s | 9.7 s |
+| Nanowire, largest | 5,120 | 8.4 s | 5.5 s |
+
+The page never blocks while it solves. Dragging a slider, scrubbing the energy or turning the view on the largest devices holds 60 frames per second, with a 95th-percentile frame of 16.8 ms and no main-thread task over 50 ms. Exporting the plot as SVG takes about 0.1 s and as PNG about 0.3 s. A native benchmark of the solver alone runs with `cargo run --release -p negf-core --example bench`.
+
+## Tests
+
+The solver tests in `crates/negf-core/tests` check results with known answers. A 1D chain has T = 1 inside its band and 0 outside. A clean wire's T(E) counts its open transverse modes exactly. A zigzag ribbon carries one channel near E = 0, armchair ribbons fall into their metallic and gapped width families, and a mirrored device has the same T. In a strong field a zigzag ribbon shows the first quantum Hall plateau, and two-terminal transmission is even in B.
+
+Two more groups compare the fast solver with brute force. One inverts the whole device Hamiltonian as a dense matrix and checks T and the LDOS against the recursive sweep with disorder, gates, vacancies, fields and second-neighbour hopping switched on. The other checks the interface-only sweep the app uses against the dense sweep it replaced, on 360 random devices. Current is conserved through every plane, and the channel densities add up to the left-injected LDOS.
+
+```sh
+cargo test --release
+cargo clippy --all-targets -- -D warnings
+cd web
+pnpm check && pnpm test
+pnpm smoke http://localhost:5173/   # headless browser test, with pnpm dev running
+```
+
+The smoke test loads the page and goes through every feature, from the tour and the energy keys to pinning, exports, cutting atoms, disorder averaging and the embed mode. CI runs all of this on every push and once a day.
+
+## Python bindings
+
+`crates/negf-py` wraps the same solver for Python with PyO3, for scripted sweeps and plots. Install it into a virtual environment with `pip install ./crates/negf-py`, which builds it with maturin.
+
+```python
+import ldos_scope as ls
+
+sim = ls.Simulation("armchair", width=17, cells=24, gate=0.6, disorder=0.3, seed=1)
+energies = [-1 + 2 * i / 200 for i in range(201)]
+t = sim.transmission_sweep(energies)   # runs on every core
+
+point = sim.solve(0.4)                 # dict with transmission, dos, ldos and channels
+detail = sim.detail(0.4, channel=0)    # bond currents and one channel's density
+```
+
 ## Layout
 
-`crates/negf-core` holds the lattices, potentials, lead self-energies, the recursive Green's function solver and the lead bands, in pure Rust on faer. `crates/negf-wasm` exposes it to JavaScript as a `Simulation` class. `web` is Vite, Svelte 5 and three.js. The device state lives in the URL, so a link reopens the same device at the same energy.
+`crates/negf-core` holds the lattices, potentials, lead self-energies, the recursive Green's function solver and the lead bands. `crates/negf-wasm` exposes it to JavaScript as a `Simulation` class, and `crates/negf-py` does the same for Python. `web` is the app, built with Vite, Svelte 5 and three.js.
 
-## Next
+## Roadmap
 
-Energy-resolved bond currents, TBtrans import, and Python wheels of the same core.
+Next is reading TBtrans output through h5wasm, so results from SIESTA calculations open in the same viewer, followed by an exporter to Kwant systems. Replacing Lopez Sancho decimation with lead Bloch modes from a generalized eigenproblem would remove the η floor in the leads. Further out are multi-orbital models, more than two leads, and prebuilt Python wheels.
+
+## License
+
+ldos-scope is free for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md), which covers personal projects, teaching and research at universities and public labs. Keep the copyright notice when you share it. For commercial use, write to collab@injoque.dev.

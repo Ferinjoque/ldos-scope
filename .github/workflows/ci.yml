@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  # Daily, so a broken dependency or toolchain shows up even when nothing is pushed.
+  schedule:
+    - cron: '0 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Solver tests and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: cargo clippy --all-targets -- -D warnings
+
+  python:
+    name: Python bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install ./crates/negf-py pytest
+      - run: pytest crates/negf-py/tests
+
+  web:
+    name: Web app checks, build and smoke test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm wasm
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+      - name: Smoke test against the production build
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          pnpm preview --port 4173 --strictPort &
+          for i in $(seq 30); do curl -sf http://localhost:4173/ > /dev/null && break; sleep 1; done
+          # One retry: the tour step has failed once in eight local runs on timing alone.
+          pnpm smoke http://localhost:4173/ || pnpm smoke http://localhost:4173/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldos-scope-web
+          path: web/dist
+          retention-days: 14
+
+  release:
+    name: Attach the built app to a release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [rust, python, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ldos-scope-web
+          path: ldos-scope-web
+      - run: zip -r "ldos-scope-web-${GITHUB_REF_NAME}.zip" ldos-scope-web
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "ldos-scope-web-${GITHUB_REF_NAME}.zip" --repo "$GITHUB_REPOSITORY" --generate-notes

@@ -4,6 +4,8 @@
 </script>
 
 <script lang="ts">
+  import { layoutLegend } from '../legend';
+
   interface Props {
     energies: Float64Array;
     /** Transmission per grid energy, NaN where not solved yet. */
@@ -41,7 +43,6 @@
 
   const lo = $derived(energies[0]);
   const hi = $derived(energies[energies.length - 1]);
-  const plotH = $derived(Math.max(10, height - pad.top - pad.bottom));
   const inner = $derived(Math.max(40, width - pad.left - pad.right - pad.gap));
   const bandsW = $derived(Math.round(inner * 0.42));
   const tX0 = $derived(pad.left + bandsW + pad.gap);
@@ -190,6 +191,22 @@
     ...(spread ? [{ label: 'Mean ± spread', dash: '', cls: 'mean' }] : []),
   ]);
 
+  // The key sits in rows under the axis titles, outside the plot, which
+  // gives up the height the rows need.
+  let ctx: CanvasRenderingContext2D | null = null;
+  function textWidth(s: string): number {
+    if (typeof document === 'undefined') return s.length * 6;
+    if (!ctx) {
+      ctx = document.createElement('canvas').getContext('2d');
+      const family = getComputedStyle(document.documentElement).getPropertyValue('--font-body').trim() || 'sans-serif';
+      if (ctx) ctx.font = `11px ${family}`;
+    }
+    return ctx ? ctx.measureText(s).width : s.length * 6;
+  }
+  const keyLayout = $derived(layoutLegend(legend.map((l) => l.label), width - pad.left - pad.right, textWidth));
+  const legendH = $derived(keyLayout.rows ? keyLayout.rows * 16 + 6 : 0);
+  const plotH = $derived(Math.max(10, height - pad.top - pad.bottom - legendH));
+
   function key(ev: KeyboardEvent) {
     const n = energies.length - 1;
     const step = ev.shiftKey ? 10 : 1;
@@ -287,11 +304,13 @@
     </g>
 
     {#if legend.length}
-      <g class="legend" transform={`translate(${tX0 + tW - 8} ${pad.top + 14})`}>
+      <g class="legend" transform={`translate(${pad.left} ${pad.top + plotH + 52})`}>
         {#each legend as item, i (i)}
-          <g transform={`translate(0 ${i * 16})`}>
-            <text class="legend-text" x="-26" y="0" text-anchor="end" dominant-baseline="central">{item.label}</text>
-            <line class={`legend-${item.cls}`} x1="-20" x2="0" y1="0" y2="0" stroke-dasharray={item.dash || undefined} />
+          {@const slot = keyLayout.slots[i]}
+          <g transform={`translate(${slot.x} ${slot.row * 16})`}>
+            {#if slot.text !== item.label}<title>{item.label}</title>{/if}
+            <line class={`legend-${item.cls}`} x1="0" x2="20" y1="0" y2="0" stroke-dasharray={item.dash || undefined} />
+            <text class="legend-text" x="26" y="0" dominant-baseline="central">{slot.text}</text>
           </g>
         {/each}
       </g>

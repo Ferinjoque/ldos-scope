@@ -44,7 +44,6 @@
   let seconds = $state<number | null>(null);
   let failure = $state<string | null>(null);
   let hovered = $state<number | null>(null);
-  let workers = $state(0);
   let deviceRun = $state(0);
   let viewport: ViewportType | undefined = $state();
   let plotSvg: SVGSVGElement | undefined = $state();
@@ -254,7 +253,6 @@
     staged = { id, geometry: g, grid, at: performance.now() };
     if (!geometry) swapIn(staged);
     pool ??= new SolverPool();
-    workers = pool.size;
     // The energy on screen goes first, then the rest coarse to fine.
     const order = coarseToFine(grid.length);
     const at = order.indexOf(nearest(grid, energies[index]));
@@ -497,18 +495,9 @@
     }
   }
 
-  // Time left in the sweep, from the rate so far, once there is a rate.
-  let sweepStart = 0;
-  $effect(() => {
-    deviceRun;
-    sweepStart = performance.now();
-  });
-  const eta = $derived.by(() => {
-    if (seconds !== null || solved < 8) return null;
-    const rate = solved / ((performance.now() - sweepStart) / 1000);
-    const left = (total - solved) / rate;
-    return left > 4 ? Math.round(left) : null;
-  });
+  const sweepState = $derived(
+    failure ? 'failed' : seconds === null || (averaging && samplesDone < measure.samples) ? 'solving' : 'done',
+  );
 
   onMount(() => () => pool?.dispose());
 
@@ -524,8 +513,8 @@
   );
   const menuItems = [
     ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Examples' })),
-    { id: 'tour', label: 'Take the tour', detail: 'Six stops around the screen', group: 'Help' },
-    { id: 'about', label: 'About the solver', group: 'Help' },
+    { id: 'tour', label: 'Take the tour', group: 'Help' },
+    { id: 'about', label: 'About', group: 'Help' },
   ];
   let touring = $state(false);
   let about: HTMLDialogElement | undefined = $state();
@@ -535,12 +524,12 @@
     else openExample(id);
   }
   const tourSteps: Step[] = [
-    { target: '.stage', title: 'The device', body: 'Each sphere is an atom, coloured by how many electron states sit on it at the chosen energy. Drag to move it (a nanowire also turns), scroll to zoom.' },
-    { target: '.plots', title: 'Pick an energy', body: 'Drag the coral line or use the arrow keys, with Shift for ten steps. Left are the lead bands; right is T(E), the number of channels that get through.', keys: ['↑', '↓', 'Shift'] },
-    { target: '.stage .tools', title: 'Change what you see', body: 'Colour the atoms by local density, by current or by one transmission channel. The scissors remove atoms by clicking them. The last button resets the camera.', keys: ['R', 'Esc'] },
-    { target: '.controls', title: 'Change the device', body: 'Shape, Potential and Measure hold every setting. Sliders solve while you drag.' },
-    { target: '.plot-tools', title: 'Compare and share', body: 'Pin a curve before a change to keep it on the plot. Export images or data, or copy a link that reopens this exact view.' },
-    { target: '.main-menu', title: 'Start from an example', body: 'Six guided cases, from quantised conductance steps to the quantum Hall effect, live in this menu with the tour.' },
+    { target: '.stage', title: 'The device', body: 'Atoms are coloured by their density of states at the chosen energy. Drag to move, scroll to zoom.' },
+    { target: '.plots', title: 'Pick an energy', body: 'Drag the red line or use the arrow keys. Lead bands are on the left, transmission T(E) on the right.', keys: ['↑', '↓', 'Shift'] },
+    { target: '.stage .tools', title: 'Change what you see', body: 'Colour atoms by density, current or one channel. The scissors remove atoms.', keys: ['R', 'Esc'] },
+    { target: '.controls', title: 'Change the device', body: 'Shape, Potential and Measure hold every setting.' },
+    { target: '.plot-tools', title: 'Compare and share', body: 'Pin a curve to compare it with the next change. Export images or data, or copy a link to this view.' },
+    { target: '.main-menu', title: 'Start from an example', body: 'Six worked cases, from conductance steps to quantum Hall edges.' },
   ];
   // First visit only, never in an embed.
   $effect(() => {
@@ -558,25 +547,23 @@
     { id: 'png', label: 'Plot as PNG' },
     { id: 'svg', label: 'Plot as SVG' },
     { id: 'device', label: 'Device as PNG' },
-    { id: 'csv', label: 'Curves as CSV', detail: 'T(E), DOS and any pinned curves, one row per energy' },
-    { id: 'atoms', label: 'Atoms as CSV', detail: 'Position and LDOS of every atom at the cursor energy' },
+    { id: 'csv', label: 'Curves as CSV', detail: 'T(E), DOS and pinned curves' },
+    { id: 'atoms', label: 'Atoms as CSV', detail: 'Position and LDOS of each atom at the cursor energy' },
   ];
 </script>
 
 <svelte:window onkeydown={globalKey} />
 
 {#snippet status(cls: string)}
-  <p class={cls}>
+  <p class={cls} data-state={sweepState} data-seconds={seconds ?? undefined}>
     {#if failure}
       <span class="error">Solver stopped</span>
     {:else if averaging && seconds !== null && samplesDone < measure.samples}
-      <span>Averaging <b>{samplesDone}</b> of {measure.samples} samples</span>
-    {:else if seconds !== null}
-      <span><b>{total}</b> energies in <b>{seconds.toFixed(1)} s</b>{' '}<span class="workers">on {workers} workers</span></span>
-    {:else if geometry}
-      <span>Solving <b>{solved}</b> of {total}{#if eta}, about {eta} s left{/if}</span>
-    {:else}
-      <span>Loading the solver</span>
+      <span>Sample <b>{samplesDone}</b> / {measure.samples}</span>
+    {:else if seconds === null && geometry}
+      <span><b>{solved}</b> / {total}</span>
+    {:else if seconds === null}
+      <span>Loading</span>
     {/if}
   </p>
 {/snippet}
@@ -661,8 +648,8 @@
             class:on={editing}
             type="button"
             aria-pressed={editing}
-            aria-label="Remove atoms by clicking them"
-            title={editing ? 'Removing atoms: click one to remove it, click a ring to put it back (Esc to stop)' : 'Remove atoms by clicking them'}
+            aria-label="Remove atoms"
+            title={editing ? 'Stop removing atoms (Esc)' : 'Remove atoms'}
             onclick={() => (editing = !editing)}
           >{@render cutIcon()}</button>
         {/if}
@@ -694,7 +681,7 @@
         <button class="btn" type="button" onclick={() => (params = defaults(params.kind))}>Reset this device</button>
       </div>
     {:else if inGap}
-      <p class="notice quiet">No states at {fmt(energies[shownIndex], 2)} eV. This energy sits in a gap.</p>
+      <p class="notice quiet">No states at {fmt(energies[shownIndex], 2)} eV, inside a band gap.</p>
     {:else if view === 'channel' && chHere && openChannels.length === 0}
       <p class="notice quiet">No open channels at {fmt(eHere, 2)} eV.</p>
     {/if}
@@ -736,7 +723,7 @@
         type="button"
         onclick={pin}
         disabled={countSolved(curve) < total || pins.length >= DASHES.length}
-        title={pins.length >= DASHES.length ? 'Three curves pinned. Remove one first.' : 'Keep this curve on the plot to compare with the next change'}
+        title={pins.length >= DASHES.length ? 'Three curves pinned. Remove one first.' : 'Keep this curve on the plot'}
       >Pin curve</button>
       {#if pins.length}
         <div class="pinned">
@@ -811,15 +798,14 @@
 {#if !embed}
   <Tour steps={tourSteps} open={touring} onclose={() => (touring = false)} />
   <dialog class="about" bind:this={about} aria-labelledby="about-title" onclick={(ev) => ev.target === about && about?.close()}>
-    <h2 id="about-title">About the solver</h2>
+    <h2 id="about-title">About</h2>
     <p>
       Each energy is one recursive Green’s function sweep along the device, with Sancho-Rubio
       self-energies for the two leads. Transmission, local density of states, bond currents and
       eigenchannels all come from the same sweep.
     </p>
     <p>
-      The solver is Rust compiled to WebAssembly and runs in {workers || 'a few'} workers in this tab.
-      Nothing is sent to a server.
+      Everything runs in this tab. Nothing is sent to a server.
     </p>
     <form method="dialog"><button class="btn">Close</button></form>
   </dialog>
@@ -1311,6 +1297,9 @@
       display: block;
       grid-column: 1 / -1;
       grid-row: 3;
+    }
+    .status.narrow[data-state='done'] {
+      display: none;
     }
     .work {
       grid-template-columns: minmax(0, 1fr);

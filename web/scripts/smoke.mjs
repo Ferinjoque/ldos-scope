@@ -31,7 +31,7 @@ const watch = (page) => {
 };
 const status = (page) =>
   page.waitForFunction(
-    () => document.querySelector('.status')?.textContent?.includes('energies in'),
+    () => document.querySelector('.status')?.dataset.state === 'done',
     { timeout: 45000 },
   );
 const slider = '[role="slider"][aria-label="Energy"]';
@@ -43,7 +43,7 @@ try {
   watch(page);
   await page.goto(base, { waitUntil: 'load' });
 
-  await step('(b) status shows "energies in"', async () => {
+  await step('(b) the first sweep finishes', async () => {
     await status(page);
   });
 
@@ -89,9 +89,9 @@ try {
     }
     if (!target) throw new Error('no radio named Nanowire');
     await target.click();
-    // Status should leave "energies in" while solving, then return to it.
+    // The sweep should restart, then finish.
     await page
-      .waitForFunction(() => !document.querySelector('.status')?.textContent?.includes('energies in'), { timeout: 3000 })
+      .waitForFunction(() => document.querySelector('.status')?.dataset.state !== 'done', { timeout: 3000 })
       .catch(() => {});
     await status(page);
     await page.waitForFunction(() => new URLSearchParams(location.search).get('d') === 'wire', { timeout: 5000 });
@@ -186,7 +186,7 @@ try {
   });
 
   await step('(l) the scissors remove an atom and record it in the URL', async () => {
-    await z.click('button[aria-label="Remove atoms by clicking them"]');
+    await z.click('button[aria-label="Remove atoms"]');
     const box = await z.$eval('.stage', (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     // Try a few points near the middle until one lands on an atom.
     for (const [dx, dy] of [[0, 0], [3, 0], [0, 3], [6, 2], [-4, 5]]) {
@@ -206,7 +206,7 @@ try {
     await clickText('[role=tab]', 'Measure');
     await setRange('samples', 4);
     await z.waitForFunction(() => /Mean ± spread/.test(document.querySelector('.figure svg')?.textContent ?? ''), { timeout: 5000 });
-    await z.waitForFunction(() => /energies in/.test(document.querySelector('.status.wide')?.textContent ?? ''), { timeout: 60000 });
+    await z.waitForFunction(() => document.querySelector('.status.wide')?.dataset.state === 'done', { timeout: 60000 });
   });
 
   await step('(n) an example opens with its note and settings', async () => {

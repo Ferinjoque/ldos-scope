@@ -84,9 +84,9 @@ async function open(query) {
 }
 
 const swept = (page, timeout = 120000) =>
-  page.waitForFunction(() => /energies in/.test(document.querySelector('.status.wide')?.textContent ?? ''), { timeout, polling: 50 });
+  page.waitForFunction(() => document.querySelector('.status.wide')?.dataset.state === 'done', { timeout, polling: 50 });
 const sweepSeconds = (page) =>
-  page.$eval('.status.wide', (e) => Number(/in ([\d.]+) s/.exec(e.textContent)?.[1] ?? NaN));
+  page.$eval('.status.wide', (e) => Number(e.dataset.seconds ?? NaN));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function setRange(page, id, value, commit = true) {

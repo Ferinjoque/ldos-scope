@@ -65,7 +65,7 @@
         unit="%"
         range={ROUGHNESS}
         value={params.roughness}
-        hint={ribbon ? 'Share of edge atoms removed at random. The leads stay clean.' : 'Share of surface atoms removed at random. The leads stay clean.'}
+        hint={ribbon ? 'Edge atoms removed at random. The leads stay clean.' : 'Surface atoms removed at random. The leads stay clean.'}
         onlive={(v) => preview({ roughness: v })}
         oncommit={(v) => update({ roughness: v })}
       />
@@ -76,7 +76,7 @@
         digits={2}
         range={NNN}
         value={params.nnn}
-        hint="Hopping to second neighbours. It breaks the symmetry between electrons and holes."
+        hint="Breaks electron-hole symmetry."
         onlive={(v) => preview({ nnn: v })}
         oncommit={(v) => update({ nnn: v })}
       />
@@ -86,7 +86,7 @@
         <span class="row-label">Atoms removed by hand <span class="figure">{params.removed.length}</span></span>
         <button class="btn" type="button" onclick={() => update({ removed: [] })}>Put them back</button>
       {:else}
-        <span class="row-label muted">Pick the scissors over the device to remove atoms by hand.</span>
+        <span class="row-label muted">Use the scissors on the device view.</span>
       {/if}
       {#if ribbon}
         <input bind:this={file} class="visually-hidden" type="file" accept=".xyz,text/plain" tabindex="-1"
@@ -104,7 +104,7 @@
   </div>
   <div class="panel" class:off={tab !== 'potential'} inert={tab !== 'potential'} role="tabpanel" id="ctl-panel-potential" aria-labelledby="ctl-tab-potential">
     <div class="grid">
-      <ParamSlider id="gate" label="Gate" unit="eV" digits={2} range={GATE} value={params.gate} hint="Barrier height in the middle of the device. 0 for none." onlive={(v) => preview({ gate: v })} oncommit={(v) => update({ gate: v })} />
+      <ParamSlider id="gate" label="Gate" unit="eV" digits={2} range={GATE} value={params.gate} hint="Barrier height in the middle of the device." onlive={(v) => preview({ gate: v })} oncommit={(v) => update({ gate: v })} />
       <ParamSlider id="gate-length" label="Gate length" unit="of device" digits={2} range={GATE_LENGTH} value={params.gateLength} onlive={(v) => preview({ gateLength: v })} oncommit={(v) => update({ gateLength: v })} />
       <ParamSlider id="disorder" label="Disorder W" unit="eV" digits={2} range={DISORDER} value={params.disorder} hint="Onsite energies drawn from −W/2 to W/2." onlive={(v) => preview({ disorder: v })} oncommit={(v) => update({ disorder: v })} />
       <ParamSlider id="vacancies" label="Vacancies" unit="%" digits={1} range={VACANCIES} value={params.vacancies} onlive={(v) => preview({ vacancies: v })} oncommit={(v) => update({ vacancies: v })} />
@@ -114,7 +114,7 @@
         unit="T"
         range={FIELD}
         value={params.field}
-        hint="Perpendicular to the device. Nanometre-wide ribbons need hundreds of tesla before Landau levels fit across them."
+        hint="Perpendicular to the device. Ribbons this narrow need hundreds of tesla for Landau levels."
         onlive={(v) => preview({ field: v })}
         oncommit={(v) => update({ field: v })}
       />
@@ -135,19 +135,19 @@
   </div>
   <div class="panel" class:off={tab !== 'measure'} inert={tab !== 'measure'} role="tabpanel" id="ctl-panel-measure" aria-labelledby="ctl-tab-measure">
     <div class="grid">
-      <ParamSlider id="temperature" label="Temperature" unit="K" range={TEMPERATURE} value={measure.temperature} hint="Smears T(E) over a few kT around the Fermi energy at the cursor." onlive={(v) => setMeasure({ temperature: v })} oncommit={(v) => setMeasure({ temperature: v })} />
-      <ParamSlider id="bias" label="Bias" unit="V" digits={2} range={BIAS} value={measure.bias} hint="Splits the lead Fermi levels by eV around the cursor. The current uses the zero-bias T(E)." onlive={(v) => setMeasure({ bias: v })} oncommit={(v) => setMeasure({ bias: v })} />
+      <ParamSlider id="temperature" label="Temperature" unit="K" range={TEMPERATURE} value={measure.temperature} hint="Smears T(E) over a few kT around the cursor." onlive={(v) => setMeasure({ temperature: v })} oncommit={(v) => setMeasure({ temperature: v })} />
+      <ParamSlider id="bias" label="Bias" unit="V" digits={2} range={BIAS} value={measure.bias} hint="Splits the lead Fermi levels around the cursor. The current uses the zero-bias T(E)." onlive={(v) => setMeasure({ bias: v })} oncommit={(v) => setMeasure({ bias: v })} />
       <ParamSlider
         id="samples"
         label="Average over samples"
         range={SAMPLES}
         value={measure.samples}
-        hint="Solves T(E) for this many disorder samples and shows the mean and spread. 1 for a single sample."
+        hint="Mean and spread of T(E) over this many disorder samples."
         oncommit={(v) => setMeasure({ samples: v })}
       />
     </div>
     {#if measure.samples > 1 && !randomised}
-      <p class="note">Every sample is the same until the device has disorder, vacancies or roughness.</p>
+      <p class="note">Add disorder, vacancies or roughness to vary the samples.</p>
     {/if}
   </div>
 </div>

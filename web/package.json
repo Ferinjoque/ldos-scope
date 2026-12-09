@@ -11,7 +11,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
-    "bench": "node scripts/bench.mjs"
+    "bench": "node scripts/bench.mjs",
+    "brand": "node scripts/brand.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

@@ -586,7 +586,16 @@
 
 <header class="bar" class:embed>
   <div class="brand">
-    <h1 class="word">ldos-scope</h1>
+    <h1 class="word">
+      <svg class="mark" viewBox="2 3 28 26" aria-hidden="true">
+        <path d="M16 6.5 24.2 11.25V20.75L16 25.5 7.8 20.75V11.25Z" fill="none" stroke="#3b2c27" stroke-width="1.3" stroke-linejoin="round" />
+        <line x1="3.5" y1="16" x2="28.5" y2="16" stroke="#b8402c" stroke-width="2" stroke-linecap="round" />
+        <circle cx="16" cy="6.5" r="3" fill="#5a2219" /><circle cx="24.2" cy="11.25" r="3" fill="#d27a62" />
+        <circle cx="24.2" cy="20.75" r="3" fill="#ecb9a6" /><circle cx="16" cy="25.5" r="3" fill="#5a2219" />
+        <circle cx="7.8" cy="20.75" r="3" fill="#ecb9a6" /><circle cx="7.8" cy="11.25" r="3" fill="#d27a62" />
+      </svg>
+      ldos-scope
+    </h1>
   </div>
   {#if !embed}
     <Segmented label="Device" options={kinds} value={params.kind} onchange={setKind} />
@@ -850,6 +859,14 @@
     line-height: 1.2;
     font-weight: 600;
     letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mark {
+    width: 23px;
+    height: 21px;
+    flex: none;
   }
   .end {
     display: flex;

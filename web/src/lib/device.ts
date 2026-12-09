@@ -105,6 +105,15 @@ export function energyGrid(kind: Kind, count = 241): Float64Array {
 export function coarseToFine(count: number): number[] {
   const order: number[] = [];
   const seen = new Uint8Array(count);
+  // Both ends first, so the window's edges never wait for the finest pass.
+  if (count > 0) {
+    order.push(0);
+    seen[0] = 1;
+  }
+  if (count > 1) {
+    order.push(count - 1);
+    seen[count - 1] = 1;
+  }
   for (let stride = 1 << Math.ceil(Math.log2(count)); stride >= 1; stride >>= 1) {
     for (let i = 0; i < count; i += stride) {
       if (!seen[i]) {

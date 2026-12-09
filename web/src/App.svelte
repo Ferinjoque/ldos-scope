@@ -28,12 +28,17 @@
   let hovered = $state<number | null>(null);
   let workers = $state(0);
   let viewport: Viewport | undefined = $state();
+  /** The previous curve, drawn faint while a new sweep fills in. */
+  let ghost = $state.raw<Float64Array | null>(null);
 
   let ldos: (Float32Array | null)[] = [];
   let pool: SolverPool | null = null;
   let pending: Point[] = [];
   let flush = 0;
   let run = 0;
+  // A new sweep's device waits here until its first energy is solved, so the
+  // screen swaps from old to new in one frame instead of flashing empty.
+  let staged: { id: number; geometry: Geometry; grid: Float64Array; at: number } | null = null;
 
   const preset = $derived(PRESETS[params.kind]);
   const flat = $derived(params.kind !== 'wire');
@@ -87,14 +92,44 @@
   });
   const readAtom = $derived(hovered ?? brightest);
 
-  function receive(p: Point) {
+  function receive(id: number, p: Point) {
+    if (id !== run) return;
     pending.push(p);
     if (!flush) flush = requestAnimationFrame(apply);
+  }
+
+  const countSolved = (t: Float64Array | null) => (t ? t.reduce((n, v) => n + (Number.isNaN(v) ? 0 : 1), 0) : 0);
+
+  function swapIn(s: { geometry: Geometry; grid: Float64Array }) {
+    const sameGrid = s.grid.length === energies.length && s.grid[0] === energies[0];
+    // Keep whichever earlier curve is more complete as the ghost, so a fast
+    // drag through several values never leaves a sparse ghost behind.
+    ghost = sameGrid && countSolved(transmission) >= countSolved(ghost) ? transmission : sameGrid ? ghost : null;
+    if (!sameGrid) {
+      const e = energies[index];
+      energies = s.grid;
+      index = nearest(s.grid, e);
+    }
+    geometry = s.geometry;
+    ldos = new Array(s.grid.length).fill(null);
+    transmission = new Float64Array(s.grid.length).fill(NaN);
+    solved = 0;
   }
 
   function apply() {
     flush = 0;
     if (!pending.length) return;
+    if (staged) {
+      // Swap once the energy under the cursor is in, so the readout and the
+      // atoms never blink empty. A slow cursor energy gets 250 ms.
+      const want = nearest(staged.grid, energies[index]);
+      if (!pending.some((p) => p.index === want) && performance.now() - staged.at < 250) {
+        flush = requestAnimationFrame(apply);
+        return;
+      }
+      swapIn(staged);
+      staged = null;
+    }
     const t = transmission.slice();
     for (const p of pending) {
       t[p.index] = p.transmission;
@@ -112,38 +147,56 @@
     const grid = energyGrid(p.kind);
     failure = null;
     seconds = null;
-    solved = 0;
     pending = [];
-    ldos = new Array(grid.length).fill(null);
-    version += 1;
-    if (grid.length !== energies.length || grid[0] !== energies[0]) {
-      const e = energies[index];
-      energies = grid;
-      index = nearest(grid, e);
-    }
-    transmission = new Float64Array(grid.length).fill(NaN);
+    let g: Geometry;
     try {
-      const g = await buildGeometry(config);
-      if (id !== run) return;
-      geometry = g;
+      g = await buildGeometry(config);
     } catch (err) {
-      failure = String(err).replace(/^Error: /, '');
+      if (id === run) failure = String(err).replace(/^Error: /, '');
       return;
     }
+    if (id !== run) return;
+    staged = { id, geometry: g, grid, at: performance.now() };
+    if (!geometry) swapIn(staged);
     pool ??= new SolverPool();
     workers = pool.size;
+    // The energy on screen goes first, then the rest coarse to fine.
     const order = coarseToFine(grid.length);
-    const at = order.indexOf(index);
+    const at = order.indexOf(nearest(grid, energies[index]));
     if (at > 0) order.unshift(...order.splice(at, 1));
     pool.run(config, grid, order, {
-      point: receive,
-      done: (s) => (seconds = s),
-      error: (m) => (failure = m),
+      point: (pt) => receive(id, pt),
+      done: (s) => {
+        if (id !== run) return;
+        seconds = s;
+        ghost = null;
+      },
+      error: (m) => {
+        if (id === run) failure = m;
+      },
     });
   }
 
   function update(patch: Partial<Params>) {
     params = clamp({ ...params, ...patch });
+  }
+
+  // While a slider is dragged, re-solve at most every 90 ms with its latest
+  // value. Each new sweep cancels the last, and the energy on screen is
+  // solved first, so the atoms keep up with the thumb.
+  let liveNext: Partial<Params> | null = null;
+  let liveTimer = 0;
+  let liveAt = 0;
+  function preview(patch: Partial<Params>) {
+    liveNext = { ...liveNext, ...patch };
+    if (liveTimer) return;
+    liveTimer = window.setTimeout(() => {
+      liveTimer = 0;
+      liveAt = performance.now();
+      const p = liveNext;
+      liveNext = null;
+      if (p) update(p);
+    }, Math.max(0, 90 - (performance.now() - liveAt)));
   }
 
   function setKind(kind: Kind) {
@@ -161,9 +214,12 @@
     untrack(() => solve(p));
   });
 
+  // The URL follows the device and energy, written at most every 300 ms.
+  let urlTimer = 0;
   $effect(() => {
     const q = toQuery(params, energies[index]);
-    history.replaceState(null, '', `${location.pathname}?${q}`);
+    clearTimeout(urlTimer);
+    urlTimer = window.setTimeout(() => history.replaceState(null, '', `${location.pathname}?${q}`), 300);
   });
 
   function globalKey(ev: KeyboardEvent) {
@@ -218,11 +274,9 @@
       <div class="about-panel">
         <p>
           Each energy is a recursive Green’s function sweep along the device, with Sancho-Rubio
-          self-energies for the two leads. The solver is Rust compiled to WebAssembly and runs here,
-          in {workers || 'a few'} browser workers. Nothing leaves this page.
+          self-energies for the two leads.
         </p>
-        <p>Drag the coral line, or press the up and down arrow keys, to move through energy.</p>
-        <p class="credit">Built by <a href="https://injoque.dev">Fernando Injoque</a></p>
+        <p>The solver is Rust compiled to WebAssembly. It runs in {workers || 'several'} workers in this tab.</p>
       </div>
     </details>
   </div>
@@ -235,7 +289,7 @@
 </header>
 
 <main class="work">
-  <section class="stage" aria-label="Device">
+  <section class="stage enter" aria-label="Device">
     <Viewport bind:this={viewport} {geometry} {values} {scaleMax} {flat} onhover={(a) => (hovered = a)} />
 
     <div class="overlay top">
@@ -276,10 +330,11 @@
     {/if}
   </section>
 
-  <section class="plots" id="figure" aria-label="Bands and transmission">
+  <section class="plots enter" id="figure" aria-label="Bands and transmission">
     <EnergyFigure
       {energies}
       {transmission}
+      {ghost}
       bands={geometry?.bands ?? null}
       nk={geometry?.nk ?? 0}
       {index}
@@ -288,16 +343,16 @@
     <p class="keys"><kbd>↑</kbd><kbd>↓</kbd> step energy <kbd>Shift</kbd> ten steps</p>
   </section>
 
-  <section class="controls" aria-label="Device parameters">
-    <ParamSlider id="width" label={preset.widthLabel} range={preset.width} value={params.width} oncommit={(v) => update({ width: v })} />
+  <section class="controls enter" aria-label="Device parameters">
+    <ParamSlider id="width" label={preset.widthLabel} range={preset.width} value={params.width} onlive={(v) => preview({ width: v })} oncommit={(v) => update({ width: v })} />
     {#if preset.height}
-      <ParamSlider id="height" label="Height, atoms" range={preset.height} value={params.height} oncommit={(v) => update({ height: v })} />
+      <ParamSlider id="height" label="Height, atoms" range={preset.height} value={params.height} onlive={(v) => preview({ height: v })} oncommit={(v) => update({ height: v })} />
     {/if}
-    <ParamSlider id="length" label="Length, cells" range={preset.length} value={params.length} oncommit={(v) => update({ length: v })} />
-    <ParamSlider id="gate" label="Gate" unit="eV" digits={2} range={GATE} value={params.gate} hint="Barrier height in the middle of the device. 0 for none." oncommit={(v) => update({ gate: v })} />
-    <ParamSlider id="gate-length" label="Gate length" unit="of device" digits={2} range={GATE_LENGTH} value={params.gateLength} oncommit={(v) => update({ gateLength: v })} />
-    <ParamSlider id="disorder" label="Disorder W" unit="eV" digits={2} range={DISORDER} value={params.disorder} hint="Onsite energies drawn from −W/2 to W/2." oncommit={(v) => update({ disorder: v })} />
-    <ParamSlider id="vacancies" label="Vacancies" unit="%" digits={1} range={VACANCIES} value={params.vacancies} oncommit={(v) => update({ vacancies: v })} />
+    <ParamSlider id="length" label="Length, cells" range={preset.length} value={params.length} onlive={(v) => preview({ length: v })} oncommit={(v) => update({ length: v })} />
+    <ParamSlider id="gate" label="Gate" unit="eV" digits={2} range={GATE} value={params.gate} hint="Barrier height in the middle of the device. 0 for none." onlive={(v) => preview({ gate: v })} oncommit={(v) => update({ gate: v })} />
+    <ParamSlider id="gate-length" label="Gate length" unit="of device" digits={2} range={GATE_LENGTH} value={params.gateLength} onlive={(v) => preview({ gateLength: v })} oncommit={(v) => update({ gateLength: v })} />
+    <ParamSlider id="disorder" label="Disorder W" unit="eV" digits={2} range={DISORDER} value={params.disorder} hint="Onsite energies drawn from −W/2 to W/2." onlive={(v) => preview({ disorder: v })} oncommit={(v) => update({ disorder: v })} />
+    <ParamSlider id="vacancies" label="Vacancies" unit="%" digits={1} range={VACANCIES} value={params.vacancies} onlive={(v) => preview({ vacancies: v })} oncommit={(v) => update({ vacancies: v })} />
     <div class="seed">
       <span class="seed-label">Disorder sample <span class="seed-value">{params.seed}</span></span>
       <button
@@ -429,6 +484,32 @@
     box-shadow: var(--press-groove);
     background: var(--color-paper-2);
   }
+  /* The three panels rise in once on load, a beat apart. */
+  .enter {
+    animation: rise var(--dur-long) var(--ease-out) both;
+  }
+  .plots.enter {
+    animation-delay: 60ms;
+  }
+  .controls.enter {
+    animation-delay: 120ms;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+  }
+  .about[open] .about-panel,
+  .notice {
+    animation: drop var(--dur-short) var(--ease-out) both;
+  }
+  @keyframes drop {
+    from {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
   .about:not([open]) .about-panel {
     display: none;
   }
@@ -446,15 +527,6 @@
     box-shadow: var(--edge-stock), var(--cast-stock-lift);
     font-size: 14px;
     line-height: 1.5;
-  }
-  .credit {
-    color: var(--color-muted);
-    font-size: 13px;
-  }
-  .credit a {
-    white-space: nowrap;
-    color: var(--color-ink);
-    text-decoration-color: var(--color-accent-2);
   }
 
   .work {

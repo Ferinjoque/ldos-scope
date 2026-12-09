@@ -3,13 +3,15 @@
     energies: Float64Array;
     /** Transmission per grid energy, NaN where not solved yet. */
     transmission: Float64Array;
+    /** An earlier curve, drawn faint while this one fills in. */
+    ghost: Float64Array | null;
     bands: Float64Array | null;
     nk: number;
     index: number;
     onselect: (index: number) => void;
   }
 
-  let { energies, transmission, bands, nk, index, onselect }: Props = $props();
+  let { energies, transmission, ghost, bands, nk, index, onselect }: Props = $props();
 
   let width = $state(360);
   let height = $state(480);
@@ -55,6 +57,16 @@
     return { line, area };
   });
 
+  const ghostPath = $derived.by(() => {
+    if (!ghost || ghost.length !== energies.length) return '';
+    let d = '';
+    for (let i = 0; i < energies.length; i++) {
+      if (Number.isNaN(ghost[i])) continue;
+      d += `${d ? 'L' : 'M'}${tx(ghost[i]).toFixed(1)},${y(energies[i]).toFixed(1)}`;
+    }
+    return d;
+  });
+
   const bandPaths = $derived.by(() => {
     if (!bands || nk < 2) return [];
     const nb = bands.length / nk;
@@ -87,7 +99,11 @@
 
   const energy = $derived(energies[index]);
   const cursorY = $derived(y(energy));
-  const tHere = $derived(transmission[index]);
+  // While a new sweep fills in, the cursor keeps the earlier curve's value,
+  // drawn faint, until its own energy is solved.
+  const tNew = $derived(transmission[index]);
+  const stale = $derived(Number.isNaN(tNew) && !!ghost && !Number.isNaN(ghost[index]));
+  const tHere = $derived(stale ? ghost![index] : tNew);
 
   function fromPointer(ev: PointerEvent) {
     const svg = ev.currentTarget as SVGSVGElement;
@@ -178,6 +194,9 @@
       {#each bandPaths as d, i (i)}
         <path class="band" {d} />
       {/each}
+      {#if ghostPath}
+        <path class="t-ghost" d={ghostPath} />
+      {/if}
       {#if tPath.line}
         <path class="t-area" d={tPath.area} />
         <path class="t-line" d={tPath.line} />
@@ -186,11 +205,11 @@
       {/if}
     </g>
 
-    <g class="cursor" transform={`translate(0 ${cursorY.toFixed(1)})`}>
+    <g class="cursor" style:transform={`translateY(${cursorY.toFixed(1)}px)`}>
       <line x1={pad.left - 4} x2={tX0 + tW} y1="0" y2="0" />
       {#if !Number.isNaN(tHere)}
-        <circle cx={tx(tHere)} cy="0" r="3.5" />
-        <text class="t-read" x={tX0 + tW - 4} y="-7" text-anchor="end">T = {tHere.toFixed(2)}</text>
+        <circle class:stale cx={tx(tHere)} cy="0" r="3.5" />
+        <text class="t-read" class:stale x={tX0 + tW - 4} y="-7" text-anchor="end">T = {tHere.toFixed(2)}</text>
       {/if}
       <rect class="chip" x={0} y={-11} width={pad.left - 6} height="22" rx="5" />
       <text class="chip-text" x={(pad.left - 6) / 2} y="0" text-anchor="middle" dominant-baseline="central">{fmtE(energy)}</text>
@@ -273,6 +292,21 @@
   @keyframes breathe {
     from { opacity: 0.45; }
     to { opacity: 1; }
+  }
+  .cursor {
+    transition: transform var(--dur-micro) var(--ease-out);
+  }
+  .dragging .cursor {
+    transition: none;
+  }
+  .stale {
+    opacity: 0.45;
+  }
+  .t-ghost {
+    fill: none;
+    stroke: var(--color-rule-2);
+    stroke-width: 1.25;
+    stroke-dasharray: 3 3;
   }
   .cursor line {
     stroke: var(--color-accent-2);

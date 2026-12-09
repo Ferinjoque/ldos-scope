@@ -9,11 +9,23 @@
     range: Range;
     value: number;
     digits?: number;
+    /** Called while dragging, with the snapped value under the thumb. */
+    onlive?: (value: number) => void;
     /** Called when a change is final: slider released, field committed, scrub ended. */
     oncommit: (value: number) => void;
   }
 
-  let { id, label, unit = '', hint = '', range, value, digits = 0, oncommit }: Props = $props();
+  let { id, label, unit = '', hint = '', range, value, digits = 0, onlive, oncommit }: Props = $props();
+
+  let lastLive: number | null = null;
+  function emitLive(v: number) {
+    const s = snap(v);
+    live = s;
+    if (s !== lastLive) {
+      lastLive = s;
+      onlive?.(s);
+    }
+  }
 
   // Shown value while dragging; the committed one comes back through `value`.
   let live = $state<number | null>(null);
@@ -27,6 +39,7 @@
   };
 
   function commit(v: number) {
+    lastLive = null;
     live = null;
     text = null;
     const s = snap(v);
@@ -60,7 +73,7 @@
     if (!scrub.moved && Math.abs(dx) < 3) return;
     scrub.moved = true;
     const perPx = ev.shiftKey ? range.step : (range.max - range.min) / 240;
-    live = snap(scrub.v + dx * perPx);
+    emitLive(scrub.v + dx * perPx);
   }
 
   function scrubUp() {
@@ -108,7 +121,7 @@
     value={shown}
     style:--fill={`${fill}%`}
     aria-valuetext={`${fmt(shown)} ${unit}`.trim()}
-    oninput={(ev) => (live = Number(ev.currentTarget.value))}
+    oninput={(ev) => emitLive(Number(ev.currentTarget.value))}
     onchange={(ev) => commit(Number(ev.currentTarget.value))}
   />
 </div>

@@ -6,3 +6,6 @@ dist
 web/.shots
 web/.hallmark/shots
 web/.taste-skill
+.agents/
+.hallmark/
+web/.hallmark/

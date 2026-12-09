@@ -18,16 +18,24 @@ export interface Geometry {
 }
 
 let ready: Promise<unknown> | null = null;
+// Lead bands depend only on the lattice, never on the potential, so a gate or
+// disorder change reuses them.
+const bandCache = new Map<string, { bands: Float64Array; nk: number }>();
 
 export async function buildGeometry(config: unknown, nk = 81): Promise<Geometry> {
   ready ??= init({ module_or_path: wasmUrl });
   await ready;
   const sim = new Simulation(config);
   try {
-    // The solver samples k over [-pi, pi]; bands are even in k, so keep 0..pi.
-    const full = sim.bands(2 * nk - 1);
     const n = sim.cellSize;
-    const bands = full.slice((nk - 1) * n);
+    const key = `${JSON.stringify((config as { lattice: unknown }).lattice)}|${nk}`;
+    let bands = bandCache.get(key)?.bands;
+    if (!bands) {
+      // The solver samples k over [-pi, pi]; bands are even in k, so keep 0..pi.
+      bands = sim.bands(2 * nk - 1).slice((nk - 1) * n);
+      if (bandCache.size > 24) bandCache.clear();
+      bandCache.set(key, { bands, nk });
+    }
     return {
       atoms: sim.atomCount,
       cellSize: n,

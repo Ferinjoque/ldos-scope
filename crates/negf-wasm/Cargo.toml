@@ -1,0 +1,13 @@
+[package]
+name = "negf-wasm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+negf-core = { version = "0.1.0", path = "../negf-core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde-wasm-bindgen = "0.6.5"
+wasm-bindgen = "0.2.130"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

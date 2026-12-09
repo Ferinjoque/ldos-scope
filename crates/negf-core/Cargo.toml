@@ -1,0 +1,11 @@
+[package]
+name = "negf-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+faer = { version = "0.24.4", default-features = false, features = ["std", "linalg"] }
+num-complex = "0.4.6"
+
+[dev-dependencies]
+approx = "0.7.0"

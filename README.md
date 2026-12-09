@@ -7,23 +7,29 @@
 
 Quantum transport through graphene ribbons and nanowires, solved in your browser tab. Pick a device and ldos-scope computes its transmission T(E) and the local density of states on every atom. Drag the energy cursor and the atoms recolour to show where the electrons sit at that energy.
 
-![Dragging the energy cursor up a zigzag ribbon. The edge rows darken near zero energy and the bulk fills in as the cursor crosses each lead band.](docs/media/energy.gif)
+![A gated 6 by 6 nanowire turning in 3D while the energy cursor climbs through its subbands. The atoms recolour by their local density of states at each step.](docs/media/wire3d.gif)
 
 There is no server and nothing to install. The solver runs in Web Workers next to the page, so a sweep of 241 energies over a 1,120-atom ribbon takes about 0.6 s, and you can change the device while you watch.
 
 ## What you can do with it
 
-Every setting solves while you drag it. Raise a gate barrier in the middle of an armchair ribbon and watch T(E) open a gap and the states fade under the barrier.
+Every setting solves while you drag it. Pin a curve, raise the gate, pin again, add disorder, and the plot keeps all three to compare as the next one fills in.
 
-![Dragging the gate slider on an armchair ribbon. The transmission curve reshapes as the barrier rises.](docs/media/gate.gif)
+![Pinning three transmission curves of an armchair ribbon while dragging the gate and disorder sliders. The live curve redraws as each slider moves.](docs/media/pins.gif)
 
-Switch on the scissors and click atoms to remove them. Each cut re-solves the device, and the transmission of a narrow zigzag ribbon drops as its one channel is blocked.
+Colour the device by bond current and you can watch quantum Hall physics happen. In a strong field the current on a zigzag ribbon runs along one edge only, and T(E) sits on a plateau of 1 until the next Landau level opens.
 
-![Removing atoms one by one from a narrow zigzag ribbon with the scissors tool.](docs/media/cut.gif)
+![The current view zoomed in on a zigzag ribbon in a 1,000 T field. Arrows run along the top edge while the bulk carries nothing, as the energy steps up across Landau levels.](docs/media/hall.gif)
 
-Colour the device by bond current instead of density and the arrows show the electrons flowing around a vacancy. A third view shows the density of one transmission eigenchannel at a time.
+Away from the field, the arrows show electrons flowing around a vacancy. Switch on the scissors and click atoms to remove them, and each cut re-solves the device.
 
 ![The current view on an armchair ribbon with one atom removed. Arrows bend around the hole as the energy changes.](docs/media/current.gif)
+
+![Removing atoms one by one from a narrow zigzag ribbon with the scissors tool. Its single channel closes as the cuts block it.](docs/media/cut.gif)
+
+The Channels view splits the transmission into its eigenchannels and shows where each one travels. On a clean wire every open channel has T = 1, and each has its own pattern of nodes across the cross-section.
+
+![Stepping through the first four transmission eigenchannels of a clean nanowire while turning it, each with a different density pattern across the wire.](docs/media/channels.gif)
 
 The rest is in the panels and menus. You can add Anderson disorder, random vacancies, edge roughness, second-neighbour hopping and a perpendicular magnetic field. You can average over disorder samples to get a localisation length, or set a temperature and bias to read off the conductance, the current and the Fano factor. Pin up to three curves to compare them, and export the plot as PNG or SVG and the curves or atoms as CSV. Six worked examples in the menu go from conductance steps to quantum Hall edges. The whole state lives in the URL, so a link reopens the same device at the same energy.
 

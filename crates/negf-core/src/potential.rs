@@ -26,12 +26,26 @@ pub struct Potential {
     /// Atoms removed by index, on top of the random ones.
     pub vacancies: Vec<usize>,
     pub seed: u64,
+    /// Probability, 0 to 1, that each edge atom is removed. Uses its own
+    /// random stream, so it never changes the disorder or random vacancies.
+    pub edge_roughness: f64,
 }
 
 impl Potential {
     /// Onsite energy and vacancy flag for each position in a device of
-    /// length `length` along x.
+    /// length `length` along x, with no edge atoms.
     pub fn sample(&self, positions: &[[f64; 3]], length: f64) -> (Vec<f64>, Vec<bool>) {
+        self.sample_with_edges(positions, length, &[])
+    }
+
+    /// Like [`Potential::sample`], where `edge[i]` marks atoms that edge
+    /// roughness may remove. An empty slice means no edge atoms.
+    pub fn sample_with_edges(
+        &self,
+        positions: &[[f64; 3]],
+        length: f64,
+        edge: &[bool],
+    ) -> (Vec<f64>, Vec<bool>) {
         let mut rng = SplitMix64(self.seed ^ 0x9E37_79B9_7F4A_7C15);
         let mut onsite = Vec::with_capacity(positions.len());
         let mut vacancy = vec![false; positions.len()];
@@ -47,6 +61,15 @@ impl Potential {
                 vacancy[i] = true;
             }
             onsite.push(v);
+        }
+        if self.edge_roughness > 0.0 {
+            let mut rng = SplitMix64(self.seed ^ 0xD1B5_4A32_D192_ED03);
+            for (i, v) in vacancy.iter_mut().enumerate() {
+                let draw = rng.next_f64();
+                if edge.get(i).copied().unwrap_or(false) && draw < self.edge_roughness {
+                    *v = true;
+                }
+            }
         }
         for &i in &self.vacancies {
             if i < vacancy.len() {

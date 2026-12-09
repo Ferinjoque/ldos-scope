@@ -1,25 +1,43 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import Viewport from './lib/components/Viewport.svelte';
-  import EnergyFigure from './lib/components/EnergyFigure.svelte';
+  import type ViewportType from './lib/components/Viewport.svelte';
+  import EnergyFigure, { DASHES } from './lib/components/EnergyFigure.svelte';
   import Segmented from './lib/components/Segmented.svelte';
-  import ParamSlider from './lib/components/ParamSlider.svelte';
   import ColorBar from './lib/components/ColorBar.svelte';
-  import { SolverPool, type Point } from './lib/solver/pool';
+  import Controls from './lib/components/Controls.svelte';
+  import Tour, { type Step } from './lib/components/Tour.svelte';
+  import Menu from './lib/components/Menu.svelte';
+  import { SolverPool, type Detail, type Point } from './lib/solver/pool';
   import { buildGeometry, type Geometry } from './lib/solver/geometry';
   import {
-    PRESETS, GATE, GATE_LENGTH, DISORDER, VACANCIES,
-    defaults, energyGrid, coarseToFine, solverConfig, toQuery, fromQuery, clamp,
-    type Kind, type Params,
+    PRESETS, defaults, energyGrid, coarseToFine, solverConfig, toQuery, fromQuery, clamp, clampMeasure, sameShape,
+    type Kind, type Measure, type Params,
   } from './lib/device';
+  import { colourScale } from './lib/colormap';
+  import { conductance, current as currentAt, smeared, fano, localisation, Ensemble, resample } from './lib/physics';
+  import { EXAMPLES, exampleState, type Example, type View } from './lib/examples';
+  import { atomsCsv, curvesCsv, download, fileStem, standaloneSvg, svgToPng } from './lib/export';
+  import { importXyz } from './lib/xyz';
+
+  // three.js is the heaviest part of the page, so the atom view loads after
+  // the plots and controls are already on screen.
+  const viewportModule = import('./lib/components/Viewport.svelte');
 
   const initial = fromQuery(location.search);
+  const embed = initial.query.get('embed') === '1';
 
   let params = $state<Params>(initial.params);
+  let measure = $state<Measure>(initial.measure);
+  let view = $state<View>((['current', 'channel'] as const).find((v) => v === initial.query.get('v')) ?? 'ldos');
+  let channel = $state(Math.max(0, Math.min(7, Number(initial.query.get('ch')) || 0)));
+  let tab = $state<'shape' | 'potential' | 'measure'>('shape');
+  let editing = $state(false);
+  let example = $state<Example | null>(null);
   let geometry = $state.raw<Geometry | null>(null);
   const grid0 = energyGrid(initial.params.kind);
   let energies = $state.raw(grid0);
   let transmission = $state.raw(new Float64Array(grid0.length).fill(NaN));
+  let dos = $state.raw(new Float64Array(grid0.length).fill(NaN));
   let index = $state(nearest(grid0, initial.energy ?? 0.1));
   let version = $state(0);
   let solved = $state(0);
@@ -27,22 +45,37 @@
   let failure = $state<string | null>(null);
   let hovered = $state<number | null>(null);
   let workers = $state(0);
-  let viewport: Viewport | undefined = $state();
+  let deviceRun = $state(0);
+  let viewport: ViewportType | undefined = $state();
+  let plotSvg: SVGSVGElement | undefined = $state();
   /** The previous curve, drawn faint while a new sweep fills in. */
   let ghost = $state.raw<Float64Array | null>(null);
+  let pins = $state.raw<{ values: Float64Array; energies: Float64Array; label: string }[]>([]);
+  let detail = $state.raw<Detail | null>(null);
+  let ensemble: Ensemble | null = null;
+  let ensembleVersion = $state(0);
+  let importing = $state(false);
+  let importNote = $state('');
+  let copied = $state(false);
+  let cardHeight = $state(0);
+  let topHeight = $state(0);
 
   let ldos: (Float32Array | null)[] = [];
+  let channelsAt: (Float64Array | null)[] = [];
   let pool: SolverPool | null = null;
   let pending: Point[] = [];
   let flush = 0;
+  let sampleFrame = 0;
   let run = 0;
-  // A new sweep's device waits here until its first energy is solved, so the
-  // screen swaps from old to new in one frame instead of flashing empty.
+  // A new sweep's device waits here until the energy under the cursor is
+  // solved, so the screen swaps from old to new in one frame.
   let staged: { id: number; geometry: Geometry; grid: Float64Array; at: number } | null = null;
 
   const preset = $derived(PRESETS[params.kind]);
   const flat = $derived(params.kind !== 'wire');
   const total = $derived(energies.length);
+  const randomised = $derived(params.disorder > 0 || params.vacancies > 0 || params.roughness > 0);
+  const averaging = $derived(measure.samples > 1 && randomised);
 
   function nearest(grid: Float64Array, e: number): number {
     let best = 0;
@@ -60,24 +93,18 @@
     }
     return -1;
   });
-  const values = $derived.by(() => {
+  const ldosValues = $derived.by(() => {
     version;
     return shownIndex >= 0 ? ldos[shownIndex] : null;
   });
-  // Colour scale per energy: the 99th-percentile LDOS, but never below 2.2
+  const channelValues = $derived(view === 'channel' && detail && detail.density.length ? detail.density : null);
+  /** What colours the atoms: LDOS, or one channel's density. */
+  const values = $derived(view === 'channel' ? channelValues : ldosValues);
+
+  // Colour scale per energy: the 99th-percentile value, but never below 2.2
   // times the median. A localised state (an edge, a vacancy) saturates to
-  // ink while the bulk stays light; a uniform spread lands mid-scale, in
-  // coral, so "the same everywhere" never reads as "maximum everywhere".
-  const scaleMax = $derived.by(() => {
-    if (!values || !geometry) return 0;
-    const live: number[] = [];
-    for (let i = 0; i < values.length; i++) if (!geometry.vacancies[i]) live.push(values[i]);
-    if (!live.length) return 0;
-    live.sort((a, b) => a - b);
-    const p99 = live[Math.min(live.length - 1, Math.floor(live.length * 0.99))];
-    const median = live[Math.floor(live.length / 2)];
-    return Math.max(p99, 2.2 * median);
-  });
+  // ink while the bulk stays light; a uniform spread lands mid-scale.
+  const scaleMax = $derived(values && geometry ? colourScale(values, geometry.vacancies) : 0);
   const brightest = $derived.by(() => {
     if (!values) return null;
     let b = 0;
@@ -85,12 +112,58 @@
     return b;
   });
   const inGap = $derived.by(() => {
-    if (!values || !geometry) return false;
+    if (view !== 'ldos' || !ldosValues || !geometry) return false;
     let m = 0;
-    for (let i = 0; i < values.length; i++) if (!geometry.vacancies[i] && values[i] > m) m = values[i];
+    for (let i = 0; i < ldosValues.length; i++) if (!geometry.vacancies[i] && ldosValues[i] > m) m = ldosValues[i];
     return m < 1e-4;
   });
   const readAtom = $derived(hovered ?? brightest);
+
+  // With averaging on, the curve on screen is the mean over samples.
+  const meanCurve = $derived.by(() => {
+    ensembleVersion;
+    if (!averaging || !ensemble) return null;
+    const out = new Float64Array(total).fill(NaN);
+    for (let i = 0; i < total; i++) out[i] = ensemble.mean(i);
+    return out;
+  });
+  const spreadCurve = $derived.by(() => {
+    ensembleVersion;
+    if (!averaging || !ensemble) return null;
+    const out = new Float64Array(total).fill(NaN);
+    for (let i = 0; i < total; i++) out[i] = ensemble.spread(i);
+    return out;
+  });
+  const samplesDone = $derived.by(() => {
+    ensembleVersion;
+    return averaging && ensemble ? ensemble.complete() : 0;
+  });
+  const curve = $derived(meanCurve ?? transmission);
+  const warm = $derived(measure.temperature > 0 && seconds !== null ? smeared(energies, curve, measure.temperature) : null);
+
+  // Readouts at the cursor.
+  const eHere = $derived(energies[index]);
+  const gHere = $derived(conductance(energies, curve, eHere, measure.temperature));
+  const iHere = $derived(measure.bias > 0 ? currentAt(energies, curve, eHere, measure.bias, measure.temperature) : NaN);
+  const chHere = $derived.by(() => {
+    version;
+    return channelsAt[index] ?? null;
+  });
+  const openChannels = $derived(chHere ? Array.from(chHere).filter((t) => t > 0.005) : []);
+  const fanoHere = $derived(chHere ? fano(chHere) : NaN);
+  const deviceLength = $derived.by(() => {
+    if (!geometry) return 0;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < geometry.atoms; i++) {
+      lo = Math.min(lo, geometry.positions[3 * i]);
+      hi = Math.max(hi, geometry.positions[3 * i]);
+    }
+    return ((hi - lo) * geometry.cells) / Math.max(1, geometry.cells - 1);
+  });
+  const xiHere = $derived.by(() => {
+    ensembleVersion;
+    return averaging && ensemble ? localisation(ensemble.meanLog(index), deviceLength) : NaN;
+  });
 
   function receive(id: number, p: Point) {
     if (id !== run) return;
@@ -104,15 +177,20 @@
     const sameGrid = s.grid.length === energies.length && s.grid[0] === energies[0];
     // Keep whichever earlier curve is more complete as the ghost, so a fast
     // drag through several values never leaves a sparse ghost behind.
-    ghost = sameGrid && countSolved(transmission) >= countSolved(ghost) ? transmission : sameGrid ? ghost : null;
+    ghost = sameGrid && countSolved(curve) >= countSolved(ghost) ? curve : sameGrid ? ghost : null;
     if (!sameGrid) {
       const e = energies[index];
       energies = s.grid;
       index = nearest(s.grid, e);
+      pins = onGrid(pins, s.grid);
     }
     geometry = s.geometry;
     ldos = new Array(s.grid.length).fill(null);
+    channelsAt = new Array(s.grid.length).fill(null);
     transmission = new Float64Array(s.grid.length).fill(NaN);
+    dos = new Float64Array(s.grid.length).fill(NaN);
+    ensemble = new Ensemble(s.grid.length);
+    ensembleVersion += 1;
     solved = 0;
   }
 
@@ -131,14 +209,31 @@
       staged = null;
     }
     const t = transmission.slice();
+    const d = dos.slice();
     for (const p of pending) {
       t[p.index] = p.transmission;
+      d[p.index] = p.dos;
       ldos[p.index] = p.ldos;
+      channelsAt[p.index] = p.channels;
+      ensemble?.add(p.index, p.transmission);
     }
     solved += pending.length;
     pending = [];
     transmission = t;
+    dos = d;
     version += 1;
+    ensembleVersion += 1;
+  }
+
+  /** Seeds for the extra disorder samples: the device's own seed is sample 0. */
+  const seedsFor = (seed: number, n: number) => Array.from({ length: n - 1 }, (_, k) => (seed + 7919 * (k + 1)) % 100000);
+
+  function queueSamples() {
+    if (!pool || !averaging || seconds === null) return;
+    ensemble = new Ensemble(total);
+    for (let i = 0; i < total; i++) if (!Number.isNaN(transmission[i])) ensemble.add(i, transmission[i]);
+    ensembleVersion += 1;
+    pool.samples(seedsFor(params.seed, measure.samples), coarseToFine(total), 1);
   }
 
   async function solve(p: Params) {
@@ -170,15 +265,40 @@
         if (id !== run) return;
         seconds = s;
         ghost = null;
+        // Extra disorder samples start once the device's own sweep is whole.
+        if (averaging) queueSamples();
+      },
+      sample: (_k, i, t) => {
+        if (id !== run || !ensemble) return;
+        ensemble.add(i, t);
+        sampleFrame ||= requestAnimationFrame(() => {
+          sampleFrame = 0;
+          ensembleVersion += 1;
+        });
+      },
+      detail: (d) => {
+        if (id === run) detail = d;
       },
       error: (m) => {
         if (id === run) failure = m;
       },
     });
+    deviceRun += 1;
   }
 
   function update(patch: Partial<Params>) {
-    params = clamp({ ...params, ...patch });
+    const next = clamp({ ...params, ...patch });
+    // Atom indices follow the shape, so hand-removed atoms go when it changes.
+    if (!sameShape(next, params) && !('removed' in patch)) next.removed = [];
+    params = next;
+  }
+
+  function setMeasure(patch: Partial<Measure>) {
+    const before = measure.samples;
+    measure = clampMeasure({ ...measure, ...patch });
+    if (measure.samples === before) return;
+    if (averaging) untrack(queueSamples);
+    else pool?.samples([], []);
   }
 
   // While a slider is dragged, re-solve at most every 90 ms with its latest
@@ -200,7 +320,10 @@
   }
 
   function setKind(kind: Kind) {
-    if (kind !== params.kind) params = defaults(kind);
+    if (kind === params.kind) return;
+    example = null;
+    editing = false;
+    params = defaults(kind);
   }
 
   function select(i: number) {
@@ -208,77 +331,291 @@
     if (!ldos[i]) pool?.prioritise(i);
   }
 
+  function toggleAtom(atom: number) {
+    const set = new Set(params.removed);
+    if (set.has(atom)) set.delete(atom);
+    else set.add(atom);
+    update({ removed: [...set] });
+  }
+
+  function openExample(id: string) {
+    const x = EXAMPLES.find((e) => e.id === id);
+    if (!x) return;
+    const s = exampleState(x);
+    example = x;
+    editing = false;
+    view = s.view;
+    channel = 0;
+    measure = s.measure;
+    const grid = energyGrid(s.params.kind);
+    if (grid.length !== energies.length || grid[0] !== energies[0]) {
+      pins = onGrid(pins, grid);
+      energies = grid;
+      transmission = new Float64Array(grid.length).fill(NaN);
+    }
+    index = nearest(grid, x.energy);
+    params = clamp(s.params);
+  }
+
+  // Pins survive a change of device: each is redrawn on the new energy grid,
+  // blank where the two ranges do not overlap.
+  function onGrid(list: typeof pins, grid: ArrayLike<number>): typeof pins {
+    const to = Float64Array.from(grid);
+    return list.map((p) => ({ ...p, values: resample(p.energies, p.values, to), energies: to }));
+  }
+
+  function describe(p: Params): string {
+    const base = PRESETS[p.kind].defaults;
+    const parts: string[] = [];
+    if (p.gate !== base.gate) parts.push(`gate ${p.gate.toFixed(2)} eV`);
+    if (p.disorder !== base.disorder) parts.push(`W ${p.disorder.toFixed(2)} eV`);
+    if (p.field !== 0) parts.push(`${p.field} T`);
+    if (p.width !== base.width) parts.push(`width ${p.width}`);
+    if (p.length !== base.length) parts.push(`length ${p.length}`);
+    if (p.vacancies) parts.push(`${p.vacancies}% vacancies`);
+    if (p.roughness) parts.push(`${p.roughness}% rough`);
+    if (p.nnn) parts.push(`t′ ${p.nnn.toFixed(2)}`);
+    if (p.removed.length) parts.push(`${p.removed.length} removed`);
+    // The kind leads, so pins from different devices stay told apart.
+    const kind = { zigzag: 'Zigzag', armchair: 'Armchair', wire: 'Wire' }[p.kind];
+    return [kind, ...parts.slice(0, 2)].join(', ');
+  }
+
+  const pinItems = $derived([
+    ...pins.map((p, i) => ({ id: String(i), label: `Remove ${p.label}`, detail: ['Blue dashed line', 'Green dotted line', 'Plum dash-dot line'][i], group: 'Pinned curves' })),
+    ...(pins.length > 1 ? [{ id: 'all', label: 'Remove all' }] : []),
+  ]);
+  function unpin(id: string) {
+    pins = id === 'all' ? [] : pins.filter((_, j) => j !== Number(id));
+  }
+
+  function pin() {
+    if (countSolved(curve) < total || pins.length >= DASHES.length) return;
+    pins = [...pins, { values: curve.slice(), energies: Float64Array.from(energies), label: describe(params) }];
+  }
+
+  async function exportAs(kind: string) {
+    const stem = fileStem(params.kind, eHere);
+    const header = [`ldos-scope ${location.href}`, `${geometry?.atoms ?? 0} atoms, ${preset.label.toLowerCase()}`];
+    if (kind === 'csv') {
+      const cols = [
+        { name: averaging ? 'T_mean' : 'T', values: curve },
+        ...(spreadCurve ? [{ name: 'T_spread', values: spreadCurve }] : []),
+        { name: 'DOS_per_eV', values: dos },
+        ...(warm ? [{ name: `G_${measure.temperature}K_G0`, values: warm }] : []),
+        ...pins.map((p, i) => ({ name: `pin${i + 1}_T`, values: p.values })),
+      ];
+      download(new Blob([curvesCsv(energies, cols, header)], { type: 'text/csv' }), `${stem}-curves.csv`);
+    } else if (kind === 'atoms' && geometry) {
+      const cols = [{ name: 'LDOS_per_eV', values: ldos[index] ?? new Float32Array(geometry.atoms).fill(NaN) }];
+      if (channelValues) cols.push({ name: `channel${channel + 1}_density`, values: channelValues });
+      download(new Blob([atomsCsv(geometry.positions, geometry.onsite, cols, [...header, `E = ${eHere.toFixed(4)} eV`])], { type: 'text/csv' }), `${stem}-atoms.csv`);
+    } else if ((kind === 'svg' || kind === 'png') && plotSvg) {
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--color-cotton');
+      const svg = standaloneSvg(plotSvg, bg);
+      if (kind === 'svg') download(new Blob([svg], { type: 'image/svg+xml' }), `${stem}-plot.svg`);
+      else {
+        const r = plotSvg.getBoundingClientRect();
+        download(await svgToPng(svg, r.width, r.height), `${stem}-plot.png`);
+      }
+    } else if (kind === 'device') {
+      const url = viewport?.snapshot();
+      if (url) download(url, `${stem}-device.png`);
+    }
+  }
+
+  async function copyLink() {
+    await navigator.clipboard.writeText(location.origin + location.pathname + '?' + query());
+    copied = true;
+    setTimeout(() => (copied = false), 1600);
+  }
+
+  async function onimport(file: File) {
+    importing = true;
+    importNote = '';
+    try {
+      const r = await importXyz(await file.text());
+      example = null;
+      importNote = r.note;
+      params = clamp({ ...defaults(r.kind), gate: 0, disorder: 0, width: r.width, length: r.length, removed: r.removed });
+    } catch (err) {
+      importNote = String(err).replace(/^Error: /, '');
+    } finally {
+      importing = false;
+    }
+  }
+
   $effect(() => {
     // Re-solve whenever a parameter changes. Reading the fields subscribes to them.
-    const p = { ...params };
+    const p = { ...params, removed: [...params.removed] };
     untrack(() => solve(p));
   });
 
-  // The URL follows the device and energy, written at most every 300 ms.
-  let urlTimer = 0;
+  // Currents and channel densities are solved on demand, at the cursor only.
   $effect(() => {
-    const q = toQuery(params, energies[index]);
-    clearTimeout(urlTimer);
-    urlTimer = window.setTimeout(() => history.replaceState(null, '', `${location.pathname}?${q}`), 300);
+    if (view === 'ldos' || !geometry) return;
+    deviceRun;
+    const i = index, ch = view === 'channel' ? channel : -1;
+    untrack(() => pool?.detail(i, ch));
+  });
+
+  const query = () =>
+    toQuery(params, energies[index], measure, {
+      ...(view !== 'ldos' ? { v: view } : {}),
+      ...(view === 'channel' && channel ? { ch: String(channel) } : {}),
+      ...(embed ? { embed: '1' } : {}),
+    });
+
+  // The URL follows the device and energy, written at most every 300 ms.
+  // A throttle rather than a debounce: an effect that re-runs often (a sweep
+  // or an average in progress) must not keep pushing the write back.
+  let urlTimer = 0;
+  let urlNext = '';
+  let urlWritten = '';
+  $effect(() => {
+    urlNext = query();
+    if (urlNext === urlWritten || urlTimer) return;
+    urlTimer = window.setTimeout(() => {
+      urlTimer = 0;
+      if (urlNext === urlWritten) return;
+      urlWritten = urlNext;
+      history.replaceState(null, '', `${location.pathname}?${urlNext}`);
+    }, 300);
   });
 
   function globalKey(ev: KeyboardEvent) {
     const t = ev.target as HTMLElement;
-    if (t.closest('input, textarea, select, [role="slider"], [role="radio"], summary, button')) return;
+    if (t.closest('input, textarea, select, [role="slider"], [role="radio"], [role="tab"], [role="menuitem"], summary, button')) return;
     if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
       ev.preventDefault();
       const step = (ev.shiftKey ? 10 : 1) * (ev.key === 'ArrowUp' ? 1 : -1);
       select(Math.min(total - 1, Math.max(0, index + step)));
     } else if (ev.key === 'r' && !ev.metaKey && !ev.ctrlKey) {
       viewport?.resetView();
+    } else if (ev.key === 'Escape' && editing) {
+      editing = false;
     }
   }
+
+  // Time left in the sweep, from the rate so far, once there is a rate.
+  let sweepStart = 0;
+  $effect(() => {
+    deviceRun;
+    sweepStart = performance.now();
+  });
+  const eta = $derived.by(() => {
+    if (seconds !== null || solved < 8) return null;
+    const rate = solved / ((performance.now() - sweepStart) / 1000);
+    const left = (total - solved) / rate;
+    return left > 4 ? Math.round(left) : null;
+  });
 
   onMount(() => () => pool?.dispose());
 
   const fmt = (v: number, d: number) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
   const kinds = (Object.keys(PRESETS) as Kind[]).map((k) => ({ value: k, label: PRESETS[k].label }));
+  const views = [
+    { value: 'ldos' as const, label: 'LDOS' },
+    { value: 'current' as const, label: 'Current' },
+    { value: 'channel' as const, label: 'Channels' },
+  ];
+  const viewLabel = $derived(
+    view === 'current' ? 'arrows showing the current from the left lead' : view === 'channel' ? `coloured by transmission channel ${channel + 1}` : 'coloured by local density of states',
+  );
+  const menuItems = [
+    ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Examples' })),
+    { id: 'tour', label: 'Take the tour', detail: 'Six stops around the screen', group: 'Help' },
+    { id: 'about', label: 'About the solver', group: 'Help' },
+  ];
+  let touring = $state(false);
+  let about: HTMLDialogElement | undefined = $state();
+  function fromMenu(id: string) {
+    if (id === 'tour') touring = true;
+    else if (id === 'about') about?.showModal();
+    else openExample(id);
+  }
+  const tourSteps: Step[] = [
+    { target: '.stage', title: 'The device', body: 'Each sphere is an atom, coloured by how many electron states sit on it at the chosen energy. Drag to move it (a nanowire also turns), scroll to zoom.' },
+    { target: '.plots', title: 'Pick an energy', body: 'Drag the coral line or use the arrow keys, with Shift for ten steps. Left are the lead bands; right is T(E), the number of channels that get through.', keys: ['↑', '↓', 'Shift'] },
+    { target: '.stage .tools', title: 'Change what you see', body: 'Colour the atoms by local density, by current or by one transmission channel. The scissors remove atoms by clicking them. The last button resets the camera.', keys: ['R', 'Esc'] },
+    { target: '.controls', title: 'Change the device', body: 'Shape, Potential and Measure hold every setting. Sliders solve while you drag.' },
+    { target: '.plot-tools', title: 'Compare and share', body: 'Pin a curve before a change to keep it on the plot. Export images or data, or copy a link that reopens this exact view.' },
+    { target: '.main-menu', title: 'Start from an example', body: 'Six guided cases, from quantised conductance steps to the quantum Hall effect, live in this menu with the tour.' },
+  ];
+  // First visit only, never in an embed.
+  $effect(() => {
+    if (embed) return;
+    try {
+      if (!localStorage.getItem('ldos-scope-toured')) {
+        localStorage.setItem('ldos-scope-toured', '1');
+        setTimeout(() => (touring = true), 900);
+      }
+    } catch {
+      /* storage blocked: no tour */
+    }
+  });
+  const exportItems = [
+    { id: 'png', label: 'Plot as PNG' },
+    { id: 'svg', label: 'Plot as SVG' },
+    { id: 'device', label: 'Device as PNG' },
+    { id: 'csv', label: 'Curves as CSV', detail: 'T(E), DOS and any pinned curves, one row per energy' },
+    { id: 'atoms', label: 'Atoms as CSV', detail: 'Position and LDOS of every atom at the cursor energy' },
+  ];
 </script>
 
 <svelte:window onkeydown={globalKey} />
 
 {#snippet status(cls: string)}
   <p class={cls}>
-      {#if failure}
-        <span class="error">Solver stopped</span>
-      {:else if seconds !== null}
-        <span><b>{total}</b> energies in <b>{seconds.toFixed(1)} s</b>{' '}<span class="workers">on {workers} workers</span></span>
-      {:else if geometry}
-        <span>Solving <b>{solved}</b> of {total}</span>
-      {:else}
-        <span>Loading the solver</span>
-      {/if}
-    </p>
+    {#if failure}
+      <span class="error">Solver stopped</span>
+    {:else if averaging && seconds !== null && samplesDone < measure.samples}
+      <span>Averaging <b>{samplesDone}</b> of {measure.samples} samples</span>
+    {:else if seconds !== null}
+      <span><b>{total}</b> energies in <b>{seconds.toFixed(1)} s</b>{' '}<span class="workers">on {workers} workers</span></span>
+    {:else if geometry}
+      <span>Solving <b>{solved}</b> of {total}{#if eta}, about {eta} s left{/if}</span>
+    {:else}
+      <span>Loading the solver</span>
+    {/if}
+  </p>
+{/snippet}
+
+{#snippet menuIcon()}
+  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+    <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+  </svg>
+{/snippet}
+
+{#snippet cutIcon()}
+  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+    <circle cx="4.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4" />
+    <circle cx="11.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4" />
+    <path d="M5.9 10 12 2.5M10.1 10 4 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+  </svg>
 {/snippet}
 
 <a class="skip" href="#figure">Skip to the energy plot</a>
 
-<header class="bar">
+<header class="bar" class:embed>
   <div class="brand">
     <h1 class="word">ldos-scope</h1>
-    <span class="tagline">Conductance and local density of states, solved in your browser</span>
   </div>
-  <Segmented label="Device" options={kinds} value={params.kind} onchange={setKind} />
+  {#if !embed}
+    <Segmented label="Device" options={kinds} value={params.kind} onchange={setKind} />
+  {/if}
   <div class="end">
     <p class="visually-hidden" aria-live="polite">
       {#if failure}The solver stopped.{:else if seconds !== null}Solved {total} energies.{/if}
     </p>
-    {@render status("status wide")}
-    <details class="about">
-      <summary>How it works</summary>
-      <div class="about-panel">
-        <p>
-          Each energy is a recursive Green’s function sweep along the device, with Sancho-Rubio
-          self-energies for the two leads.
-        </p>
-        <p>The solver is Rust compiled to WebAssembly. It runs in {workers || 'several'} workers in this tab.</p>
+    {@render status('status wide')}
+    {#if embed}
+      <a class="btn link" href={`${location.pathname}?${query().replace(/&?embed=1/, '')}`} target="_blank" rel="noopener">Open full view</a>
+    {:else}
+      <div class="main-menu">
+        <Menu label="Menu" items={menuItems} onselect={fromMenu} align="end" icon={menuIcon} />
       </div>
-    </details>
+    {/if}
   </div>
   {@render status('status narrow')}
   <span
@@ -288,18 +625,68 @@
   ></span>
 </header>
 
-<main class="work">
+<main class="work" class:embed>
   <section class="stage enter" aria-label="Device">
-    <Viewport bind:this={viewport} {geometry} {values} {scaleMax} {flat} onhover={(a) => (hovered = a)} />
+    {#await viewportModule then m}
+      <m.default
+        bind:this={viewport}
+        {geometry}
+        values={view === 'current' ? null : values}
+        {scaleMax}
+        {flat}
+        current={view === 'current' && detail ? detail.current : null}
+        {editing}
+        label={viewLabel}
+        reserve={example ? cardHeight + 24 : 0}
+        reserveTop={topHeight}
+        onhover={(a) => (hovered = a)}
+        onpick={toggleAtom}
+      />
+    {/await}
 
-    <div class="overlay top">
-      <ColorBar max={scaleMax || 1} />
-      <button class="icon" type="button" onclick={() => viewport?.resetView()} aria-label="Reset view" title="Reset view (R)">
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-          <path d="M2.5 6V2.5H6M13.5 10v3.5H10M2.5 2.5l4 4M13.5 13.5l-4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
+    <div class="overlay top" bind:clientHeight={topHeight}>
+      {#if view === 'current'}
+        <p class="legend-line">
+          <svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><path d="M2 6h14M12 2l6 4-6 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          Current from the left lead, arrow size by share of the largest
+        </p>
+      {:else}
+        <ColorBar max={scaleMax || 1} name={view === 'channel' ? `Channel ${channel + 1}, |ψ|²` : 'LDOS, states/eV'} />
+      {/if}
+      <div class="tools">
+        <Segmented label="Colour atoms by" options={views} value={view} onchange={(v) => (view = v)} small />
+        {#if !embed}
+          <button
+            class="icon"
+            class:on={editing}
+            type="button"
+            aria-pressed={editing}
+            aria-label="Remove atoms by clicking them"
+            title={editing ? 'Removing atoms: click one to remove it, click a ring to put it back (Esc to stop)' : 'Remove atoms by clicking them'}
+            onclick={() => (editing = !editing)}
+          >{@render cutIcon()}</button>
+        {/if}
+        <button class="icon" type="button" onclick={() => viewport?.resetView()} aria-label="Reset view" title="Reset view (R)">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M3.2 6.2A5 5 0 1 1 3 9.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            <path d="M2.8 2.8v3.6h3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            <circle cx="8" cy="8" r="1.3" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
     </div>
+
+    {#if view === 'channel' && openChannels.length > 1}
+      <div class="overlay channel-pick">
+        <Segmented
+          label="Channel"
+          options={openChannels.slice(0, 6).map((t, i) => ({ value: String(i), label: `${i + 1}` }))}
+          value={String(Math.min(channel, openChannels.length - 1))}
+          onchange={(v) => (channel = Number(v))}
+          small
+        />
+      </div>
+    {/if}
 
     {#if failure}
       <div class="notice" role="alert">
@@ -308,18 +695,30 @@
       </div>
     {:else if inGap}
       <p class="notice quiet">No states at {fmt(energies[shownIndex], 2)} eV. This energy sits in a gap.</p>
+    {:else if view === 'channel' && chHere && openChannels.length === 0}
+      <p class="notice quiet">No open channels at {fmt(eHere, 2)} eV.</p>
     {/if}
 
-    {#if geometry && values && readAtom !== null}
+    {#if editing}
+      <p class="overlay edit-hint" role="status">Click an atom to remove it, or a ring to put it back. <kbd>Esc</kbd> to stop.</p>
+    {/if}
+
+    {#if example}
+      <aside class="overlay example" aria-label={example.title} aria-live="polite" bind:clientHeight={cardHeight}>
+        <h2>{example.title}</h2>
+        <p>{example.note}</p>
+        <button class="btn" type="button" onclick={() => (example = null)}>Got it</button>
+      </aside>
+    {:else if geometry && values && readAtom !== null}
       <dl class="overlay readout" aria-label={hovered === null ? 'Brightest atom' : 'Atom under the pointer'} aria-live="off">
         <div><dt>{hovered === null ? 'Brightest atom' : 'Atom'}</dt><dd>{readAtom}</dd></div>
         <div>
           <dt>Position</dt>
           <dd>{geometry.positions[3 * readAtom].toFixed(1)}, {geometry.positions[3 * readAtom + 1].toFixed(1)}{flat ? '' : `, ${geometry.positions[3 * readAtom + 2].toFixed(1)}`} Å</dd>
         </div>
-        <div><dt>LDOS</dt><dd>{values[readAtom].toFixed(3)} /eV</dd></div>
+        <div><dt>{view === 'channel' ? '|ψ|²' : 'LDOS'}</dt><dd>{values[readAtom].toFixed(3)}{view === 'channel' ? '' : ' /eV'}</dd></div>
         <div><dt>Onsite</dt><dd>{fmt(geometry.onsite[readAtom], 2)} eV</dd></div>
-        {#if shownIndex !== index}
+        {#if view === 'ldos' && shownIndex !== index}
           <div><dt>Shown at</dt><dd>{fmt(energies[shownIndex], 2)} eV</dd></div>
         {/if}
       </dl>
@@ -331,40 +730,100 @@
   </section>
 
   <section class="plots enter" id="figure" aria-label="Bands and transmission">
+    <div class="plot-tools">
+      <button
+        class="btn small"
+        type="button"
+        onclick={pin}
+        disabled={countSolved(curve) < total || pins.length >= DASHES.length}
+        title={pins.length >= DASHES.length ? 'Three curves pinned. Remove one first.' : 'Keep this curve on the plot to compare with the next change'}
+      >Pin curve</button>
+      {#if pins.length}
+        <div class="pinned">
+          <Menu label={`Pinned ${pins.length}`} items={pinItems} onselect={unpin} quiet />
+        </div>
+      {/if}
+      <span class="spacer"></span>
+      <Menu label="Export" items={exportItems} onselect={exportAs} align="end" quiet />
+      <button class="icon plain" type="button" onclick={copyLink} aria-label="Copy a link to this view" title="Copy a link to this view">
+        {#if copied}
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        {:else}
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+        {/if}
+      </button>
+      <span class="visually-hidden" aria-live="polite">{copied ? 'Link copied' : ''}</span>
+    </div>
+
     <EnergyFigure
+      bind:svg={plotSvg}
       {energies}
-      {transmission}
+      transmission={curve}
       {ghost}
       bands={geometry?.bands ?? null}
       nk={geometry?.nk ?? 0}
       {index}
+      {pins}
+      spread={spreadCurve}
+      {warm}
+      warmLabel={`G at ${measure.temperature} K`}
+      bias={measure.bias}
       onselect={select}
     />
-    <p class="keys"><kbd>↑</kbd><kbd>↓</kbd> step energy <kbd>Shift</kbd> ten steps</p>
+
+    <dl class="measure">
+      <div>
+        <dt>{measure.temperature > 0 ? `G at ${measure.temperature} K` : 'G'}</dt>
+        <dd>{Number.isNaN(gHere) ? '–' : gHere.toFixed(3)} <span class="unit">2e²/h</span></dd>
+      </div>
+      {#if measure.bias > 0}
+        <div><dt>I at {measure.bias.toFixed(2)} V</dt><dd>{Number.isNaN(iHere) ? '–' : iHere.toFixed(2)} <span class="unit">µA</span></dd></div>
+      {/if}
+      <div>
+        <dt>Channels</dt>
+        <dd>{openChannels.length ? openChannels.slice(0, 4).map((t) => t.toFixed(2)).join(', ') + (openChannels.length > 4 ? ', …' : '') : chHere ? 'none' : '–'}</dd>
+      </div>
+      <div><dt>Fano</dt><dd>{Number.isNaN(fanoHere) ? '–' : fanoHere.toFixed(2)}</dd></div>
+      {#if averaging && !Number.isNaN(xiHere)}
+        <div><dt>Localisation length</dt><dd>{xiHere.toFixed(1)} <span class="unit">nm</span></dd></div>
+      {/if}
+    </dl>
   </section>
 
-  <section class="controls enter" aria-label="Device parameters">
-    <ParamSlider id="width" label={preset.widthLabel} range={preset.width} value={params.width} onlive={(v) => preview({ width: v })} oncommit={(v) => update({ width: v })} />
-    {#if preset.height}
-      <ParamSlider id="height" label="Height, atoms" range={preset.height} value={params.height} onlive={(v) => preview({ height: v })} oncommit={(v) => update({ height: v })} />
-    {/if}
-    <ParamSlider id="length" label="Length, cells" range={preset.length} value={params.length} onlive={(v) => preview({ length: v })} oncommit={(v) => update({ length: v })} />
-    <ParamSlider id="gate" label="Gate" unit="eV" digits={2} range={GATE} value={params.gate} hint="Barrier height in the middle of the device. 0 for none." onlive={(v) => preview({ gate: v })} oncommit={(v) => update({ gate: v })} />
-    <ParamSlider id="gate-length" label="Gate length" unit="of device" digits={2} range={GATE_LENGTH} value={params.gateLength} onlive={(v) => preview({ gateLength: v })} oncommit={(v) => update({ gateLength: v })} />
-    <ParamSlider id="disorder" label="Disorder W" unit="eV" digits={2} range={DISORDER} value={params.disorder} hint="Onsite energies drawn from −W/2 to W/2." onlive={(v) => preview({ disorder: v })} oncommit={(v) => update({ disorder: v })} />
-    <ParamSlider id="vacancies" label="Vacancies" unit="%" digits={1} range={VACANCIES} value={params.vacancies} onlive={(v) => preview({ vacancies: v })} oncommit={(v) => update({ vacancies: v })} />
-    <div class="seed">
-      <span class="seed-label">Disorder sample <span class="seed-value">{params.seed}</span></span>
-      <button
-        class="btn"
-        type="button"
-        disabled={params.disorder === 0 && params.vacancies === 0}
-        title={params.disorder === 0 && params.vacancies === 0 ? 'Add disorder or vacancies first' : undefined}
-        onclick={() => update({ seed: (params.seed * 7919 + 13) % 100000 })}
-      >New sample</button>
-    </div>
-  </section>
+  {#if !embed}
+    <section class="controls enter" aria-label="Device settings">
+      <Controls
+        {params}
+        {measure}
+        {tab}
+        {importing}
+        {importNote}
+        ontab={(t) => (tab = t)}
+        {preview}
+        {update}
+        {setMeasure}
+        {onimport}
+      />
+    </section>
+  {/if}
 </main>
+
+{#if !embed}
+  <Tour steps={tourSteps} open={touring} onclose={() => (touring = false)} />
+  <dialog class="about" bind:this={about} aria-labelledby="about-title" onclick={(ev) => ev.target === about && about?.close()}>
+    <h2 id="about-title">About the solver</h2>
+    <p>
+      Each energy is one recursive Green’s function sweep along the device, with Sancho-Rubio
+      self-energies for the two leads. Transmission, local density of states, bond currents and
+      eigenchannels all come from the same sweep.
+    </p>
+    <p>
+      The solver is Rust compiled to WebAssembly and runs in {workers || 'a few'} workers in this tab.
+      Nothing is sent to a server.
+    </p>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </dialog>
+{/if}
 
 <style>
   .skip {
@@ -394,7 +853,7 @@
   }
   .brand {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-sm);
     min-width: 0;
   }
@@ -405,13 +864,6 @@
     line-height: 1.2;
     font-weight: 600;
     letter-spacing: -0.02em;
-  }
-  .tagline {
-    font-size: 13px;
-    color: var(--color-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .end {
     display: flex;
@@ -429,7 +881,7 @@
   }
   .status b {
     font-weight: 400;
-    color: var(--color-ink);
+    color: var(--color-ink-2);
   }
   .status.narrow {
     display: none;
@@ -448,42 +900,6 @@
     transition: transform var(--dur-short) var(--ease-out);
   }
 
-  .about {
-    position: relative;
-  }
-  .about summary {
-    list-style: none;
-    display: inline-flex;
-    align-items: center;
-    min-height: 32px;
-    padding: 0 12px;
-    border-radius: var(--radius-input);
-    background: var(--color-cotton);
-    box-shadow: var(--edge-stock), var(--cast-stock);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: transform var(--dur-micro) var(--ease-out);
-  }
-  .about summary::-webkit-details-marker {
-    display: none;
-  }
-  .about summary:hover {
-    transform: translateY(-1px);
-  }
-  .about summary:active {
-    transform: translateY(1px);
-  }
-  .about summary:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
-    transition: none;
-  }
-  .about[open] summary {
-    box-shadow: var(--press-groove);
-    background: var(--color-paper-2);
-  }
   /* The three panels rise in once on load, a beat apart. */
   .enter {
     animation: rise var(--dur-long) var(--ease-out) both;
@@ -500,7 +916,6 @@
       translate: 0 8px;
     }
   }
-  .about[open] .about-panel,
   .notice {
     animation: drop var(--dur-short) var(--ease-out) both;
   }
@@ -510,25 +925,38 @@
       translate: 0 -4px;
     }
   }
-  .about:not([open]) .about-panel {
-    display: none;
-  }
-  .about-panel {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 10px);
-    z-index: var(--z-dropdown);
-    display: grid;
-    gap: var(--space-sm);
-    width: 360px;
-    padding: var(--space-md) var(--space-md) var(--space-sm);
+  .about {
+    width: 440px;
+    max-width: calc(100% - 32px);
+    margin: auto;
+    padding: var(--space-lg);
+    border: 0;
     border-radius: var(--radius-card);
     background: var(--color-cotton);
+    color: var(--color-ink);
     box-shadow: var(--edge-stock), var(--cast-stock-lift);
-    font-size: 14px;
-    line-height: 1.5;
   }
-
+  .about[open] {
+    display: grid;
+    gap: var(--space-sm);
+    animation: drop var(--dur-short) var(--ease-out) both;
+  }
+  .about::backdrop {
+    background: color-mix(in oklch, var(--color-ink) 18%, transparent);
+  }
+  .about h2 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .about p {
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--color-ink-2);
+  }
+  .about form {
+    justify-self: end;
+    margin-top: var(--space-xs);
+  }
   .work {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
@@ -551,21 +979,13 @@
     grid-row: 1 / span 2;
     grid-column: 2;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
-    gap: var(--space-xs);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: var(--space-sm);
     min-height: 0;
     padding: var(--space-md) var(--space-sm) var(--space-sm) var(--space-xs);
     border-radius: 10px;
     background: var(--color-cotton);
     box-shadow: var(--edge-stock), var(--cast-stock);
-  }
-  .keys {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2xs);
-    padding-left: 52px;
-    font-size: 13px;
-    color: var(--color-ink-2);
   }
   kbd {
     display: inline-grid;
@@ -579,9 +999,6 @@
     font-family: var(--font-outlier);
     font-size: 11px;
     color: var(--color-ink);
-  }
-  kbd + kbd {
-    margin-left: -2px;
   }
 
   .overlay {
@@ -692,66 +1109,155 @@
   }
 
   .controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: var(--space-md) var(--space-lg);
-    padding: var(--space-md) var(--space-lg);
+    padding: var(--space-2xs) var(--space-lg) var(--space-lg);
     border-radius: 10px;
     background: var(--color-cotton);
     box-shadow: var(--edge-stock), var(--cast-stock);
   }
-  .seed {
-    grid-column: 1 / -1;
-    padding-top: var(--space-sm);
-    border-top: 1px solid var(--color-rule);
+
+  .tools {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-sm);
-    align-self: end;
+    gap: var(--space-xs);
   }
-  .seed-label {
-    font-size: 13px;
-    color: var(--color-muted);
-  }
-  .seed-value {
-    margin-left: 4px;
-    font-family: var(--font-outlier);
-    color: var(--color-ink);
-  }
-  .btn {
-    min-height: 32px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--radius-input);
-    background: var(--color-cotton);
-    color: var(--color-print);
-    box-shadow: var(--edge-stock), var(--cast-stock);
-    font-size: 13px;
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: transform var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out);
-  }
-  .btn:hover {
-    transform: translateY(-1px);
-    box-shadow: var(--edge-stock), var(--cast-stock-lift);
-  }
-  .btn:active {
-    transform: translateY(1px);
+  .icon.on {
+    background: var(--color-ink);
+    color: var(--color-cotton);
     box-shadow: var(--press-groove);
   }
-  .btn:disabled {
-    color: var(--color-muted);
-    box-shadow: 0 0 0 1px var(--color-rule);
-    background: var(--color-paper);
-    transform: none;
-    cursor: not-allowed;
+  .icon.plain {
+    white-space: nowrap;
+    background: transparent;
+    box-shadow: none;
   }
-  .btn:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
-    transition: none;
+  .icon.plain:hover {
+    background: var(--color-paper-2);
+  }
+  .legend-line {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-input);
+    background: var(--color-cotton);
+    box-shadow: var(--edge-stock), var(--cast-stock);
+    font-size: 12px;
+    color: var(--color-ink-2);
+  }
+  .legend-line svg {
+    color: var(--color-ink);
+  }
+  .channel-pick {
+    top: 64px;
+    right: var(--space-md);
+  }
+  .edit-hint {
+    top: 64px;
+    left: 50%;
+    translate: -50% 0;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-cotton);
+    font-size: 13px;
+    white-space: nowrap;
+    animation: drop var(--dur-short) var(--ease-out) both;
+  }
+  .edit-hint kbd {
+    background: transparent;
+    color: var(--color-cotton);
+    box-shadow: 0 0 0 1px var(--color-muted);
+  }
+  .example {
+    left: var(--space-md);
+    bottom: var(--space-md);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: var(--space-2xs) var(--space-md);
+    max-width: min(640px, calc(100% - 32px));
+    padding: var(--space-sm) var(--space-md);
+    border-radius: var(--radius-card);
+    background: var(--color-cotton);
+    box-shadow: var(--edge-stock), var(--cast-stock-lift);
+    animation: rise var(--dur-short) var(--ease-out) both;
+  }
+  .example h2,
+  .example p {
+    grid-column: 1;
+  }
+  .example h2 {
+    text-wrap: balance;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .example p {
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-ink-2);
+  }
+  .example .btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .plot-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-height: 32px;
+    padding-left: var(--space-sm);
+  }
+  .plot-tools .spacer {
+    flex: 1;
+  }
+  :global(.btn.small) {
+    padding: 0 var(--space-sm);
+    font-size: 12px;
+  }
+  .link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+  .measure {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2xs) var(--space-lg);
+    margin: 0;
+    padding: var(--space-xs) var(--space-sm) 0 52px;
+    border-top: 1px solid var(--color-rule);
+    font-size: 12px;
+  }
+  .measure div {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-xs);
+    white-space: nowrap;
+  }
+  .measure dt {
+    color: var(--color-ink-2);
+  }
+  .measure dd {
+    margin: 0;
+    font-family: var(--font-outlier);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink);
+  }
+  .unit {
+    font-family: var(--font-body);
+    color: var(--color-muted);
+  }
+
+  /* Embedded: the stage and the plot only, for a course page or a slide. */
+  .work.embed {
+    grid-template-rows: minmax(0, 1fr);
+    height: calc(100dvh - 49px);
+    min-height: 420px;
+  }
+  .bar.embed {
+    min-height: 48px;
   }
 
   @media (max-width: 26rem) {
@@ -764,6 +1270,17 @@
     }
   }
   @media (max-width: 40rem) {
+    .overlay.top {
+      flex-direction: column-reverse;
+      align-items: stretch;
+      gap: var(--space-xs);
+    }
+    .tools {
+      justify-content: space-between;
+    }
+    .legend-line {
+      align-self: flex-start;
+    }
     .readout {
       display: grid;
       grid-template-columns: auto auto;
@@ -787,9 +1304,6 @@
       grid-row: 2;
       width: 100%;
     }
-    .tagline {
-      display: none;
-    }
     .status.wide {
       display: none;
     }
@@ -800,7 +1314,7 @@
     }
     .work {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: 56dvh 460px auto;
+      grid-template-rows: 56dvh 540px auto;
       height: auto;
       min-height: 0;
       padding: var(--space-sm) var(--space-md) var(--space-lg);
@@ -809,8 +1323,17 @@
       grid-row: 2;
       grid-column: 1;
     }
-    .keys {
-      display: none;
+    .measure {
+      padding-left: var(--space-sm);
+    }
+    .channel-pick {
+      top: auto;
+      bottom: 120px;
+    }
+    .edit-hint {
+      white-space: normal;
+      width: calc(100% - 32px);
+      text-align: center;
     }
   }
 </style>

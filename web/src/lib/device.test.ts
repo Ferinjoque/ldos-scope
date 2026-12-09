@@ -117,3 +117,30 @@ describe('solverConfig', () => {
     expect(cfg.lattice).toEqual({ kind: 'cubic', width: 5, height: 5 });
   });
 });
+
+describe('v2 settings in the URL', () => {
+  it('round-trips field, t-prime, roughness, removed atoms and measurement', async () => {
+    const { toQuery, fromQuery, defaults } = await import('./device');
+    const p = { ...defaults('zigzag'), field: 800, nnn: -0.12, roughness: 20, removed: [5, 300, 41] };
+    const m = { temperature: 77, bias: 0.25, samples: 12 };
+    const back = fromQuery('?' + toQuery(p, 0.4, m, { v: 'current' }));
+    expect(back.params.field).toBe(800);
+    expect(back.params.nnn).toBe(-0.12);
+    expect(back.params.roughness).toBe(20);
+    expect(back.params.removed).toEqual([5, 41, 300]);
+    expect(back.measure).toEqual(m);
+    expect(back.query.get('v')).toBe('current');
+  });
+
+  it('drops removed atoms that fall outside the device', async () => {
+    const { fromQuery } = await import('./device');
+    // Default zigzag: 28 atoms per cell, 40 cells.
+    const back = fromQuery('?d=zigzag&cut=' + [3, 28 * 40, 99999].map((i) => i.toString(36)).join('.'));
+    expect(back.params.removed).toEqual([3]);
+  });
+
+  it('keeps defaults out of the URL', async () => {
+    const { toQuery, defaults } = await import('./device');
+    expect(toQuery(defaults('wire'), 0)).toBe('d=wire&e=0.000');
+  });
+});

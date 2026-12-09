@@ -3,15 +3,16 @@
 
   interface Props {
     max: number;
+    name?: string;
   }
 
-  let { max }: Props = $props();
+  let { max, name = 'LDOS, states/eV' }: Props = $props();
   const gradient = cssGradient();
   const fmt = (v: number) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2));
 </script>
 
-<div class="bar" role="img" aria-label={`Colour scale from 0 to ${fmt(max)} states per eV, paper to coral to ink`}>
-  <span class="name">LDOS, states/eV</span>
+<div class="bar" role="img" aria-label={`Colour scale for ${name}, 0 to ${fmt(max)}, paper to coral to ink`}>
+  <span class="name">{name}</span>
   <span class="ramp" style:background={gradient}></span>
   <span class="ticks">
     <span>0</span>

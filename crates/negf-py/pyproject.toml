@@ -1,0 +1,12 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ldos-scope"
+version = "0.1.0"
+description = "Tight-binding quantum transport (NEGF) for graphene ribbons and cubic wires"
+requires-python = ">=3.9"
+
+[tool.maturin]
+module-name = "ldos_scope"

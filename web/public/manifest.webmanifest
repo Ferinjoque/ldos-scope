@@ -1,0 +1,11 @@
+{
+  "name": "ldos-scope",
+  "short_name": "ldos-scope",
+  "description": "Quantum transport through graphene ribbons and nanowires, solved in the browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f4f1",
+  "theme_color": "#f7f4f1",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

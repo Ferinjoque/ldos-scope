@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Dash patterns for pinned curves, shared with the pin chips. */
+  export const DASHES = ['6 3', '1.5 3', '9 3 2 3'];
+</script>
+
 <script lang="ts">
   interface Props {
     energies: Float64Array;
@@ -8,10 +13,25 @@
     bands: Float64Array | null;
     nk: number;
     index: number;
+    /** Pinned earlier curves, drawn with their own dash patterns. */
+    pins?: { values: Float64Array; label: string }[];
+    /** Spread of T over disorder samples, drawn as a band around the mean. */
+    spread?: Float64Array | null;
+    /** Conductance smeared at the set temperature, in units of 2e^2/h. */
+    warm?: Float64Array | null;
+    warmLabel?: string;
+    /** Bias window around the cursor, eV. 0 for none. */
+    bias?: number;
     onselect: (index: number) => void;
+    svg?: SVGSVGElement;
   }
 
-  let { energies, transmission, ghost, bands, nk, index, onselect }: Props = $props();
+  let {
+    energies, transmission, ghost, bands, nk, index, pins = [], spread = null, warm = null, warmLabel = '',
+    bias = 0, onselect, svg = $bindable(),
+  }: Props = $props();
+
+  let hoverI = $state<number | null>(null);
 
   let width = $state(360);
   let height = $state(480);
@@ -31,12 +51,15 @@
 
   const solved = $derived.by(() => {
     let count = 0, max = 0;
-    for (const t of transmission) {
+    for (let i = 0; i < transmission.length; i++) {
+      const t = transmission[i];
       if (!Number.isNaN(t)) {
         count++;
-        if (t > max) max = t;
+        const top = spread && !Number.isNaN(spread[i]) ? t + spread[i] : t;
+        if (top > max) max = top;
       }
     }
+    for (const p of pins) for (const v of p.values) if (v > max) max = v;
     return { count, max };
   });
   const tMax = $derived(Math.max(1, Math.ceil(solved.max - 1e-6)));
@@ -57,14 +80,39 @@
     return { line, area };
   });
 
-  const ghostPath = $derived.by(() => {
-    if (!ghost || ghost.length !== energies.length) return '';
+  function linePath(v: ArrayLike<number> | null): string {
+    if (!v || v.length !== energies.length) return '';
+    // A gap (NaN) lifts the pen, so a curve that covers only part of the
+    // range is never joined across it.
     let d = '';
+    let pen = false;
     for (let i = 0; i < energies.length; i++) {
-      if (Number.isNaN(ghost[i])) continue;
-      d += `${d ? 'L' : 'M'}${tx(ghost[i]).toFixed(1)},${y(energies[i]).toFixed(1)}`;
+      if (Number.isNaN(v[i])) {
+        pen = false;
+        continue;
+      }
+      d += `${pen ? 'L' : 'M'}${tx(v[i]).toFixed(1)},${y(energies[i]).toFixed(1)}`;
+      pen = true;
     }
     return d;
+  }
+  const ghostPath = $derived(linePath(ghost));
+  const warmPath = $derived(linePath(warm));
+  const pinPaths = $derived(pins.map((p) => linePath(p.values)));
+
+  // Mean plus and minus one standard deviation, as one closed area.
+  const spreadPath = $derived.by(() => {
+    if (!spread || spread.length !== energies.length) return '';
+    const up: string[] = [];
+    const down: string[] = [];
+    for (let i = 0; i < energies.length; i++) {
+      const m = transmission[i], s = spread[i];
+      if (Number.isNaN(m) || Number.isNaN(s)) continue;
+      const yy = y(energies[i]).toFixed(1);
+      up.push(`${tx(m + s).toFixed(1)},${yy}`);
+      down.unshift(`${tx(m - s).toFixed(1)},${yy}`);
+    }
+    return up.length > 1 ? `M${up.join('L')}L${down.join('L')}Z` : '';
   });
 
   const bandPaths = $derived.by(() => {
@@ -120,8 +168,27 @@
   }
 
   function move(ev: PointerEvent) {
-    if (dragging) fromPointer(ev);
+    if (dragging) {
+      fromPointer(ev);
+      return;
+    }
+    if (ev.pointerType !== 'mouse') return;
+    const r = (ev.currentTarget as SVGSVGElement).getBoundingClientRect();
+    const x = ev.clientX - r.left;
+    const yy = ev.clientY - r.top;
+    if (x < tX0 || x > tX0 + tW || yy < pad.top || yy > pad.top + plotH) {
+      hoverI = null;
+      return;
+    }
+    const e = hi - ((yy - pad.top) / plotH) * (hi - lo);
+    hoverI = Math.min(energies.length - 1, Math.max(0, Math.round(((e - lo) / (hi - lo)) * (energies.length - 1))));
   }
+  const hoverT = $derived(hoverI === null ? NaN : transmission[hoverI]);
+  const legend = $derived([
+    ...pins.map((p, i) => ({ label: p.label, dash: DASHES[i % DASHES.length], cls: `pin pin-${i % DASHES.length}` })),
+    ...(warm ? [{ label: warmLabel, dash: '', cls: 'warm' }] : []),
+    ...(spread ? [{ label: 'Mean ± spread', dash: '', cls: 'mean' }] : []),
+  ]);
 
   function key(ev: KeyboardEvent) {
     const n = energies.length - 1;
@@ -144,6 +211,8 @@
 
 <div class="figure" bind:clientWidth={width} bind:clientHeight={height}>
   <svg
+    bind:this={svg}
+    onpointerleave={() => (hoverI = null)}
     {width}
     {height}
     class:dragging
@@ -194,16 +263,48 @@
       {#each bandPaths as d, i (i)}
         <path class="band" {d} />
       {/each}
+      {#if bias > 0}
+        <rect class="bias" x={tX0} y={y(energy + bias / 2)} width={tW} height={Math.max(1, y(energy - bias / 2) - y(energy + bias / 2))} />
+      {/if}
       {#if ghostPath}
         <path class="t-ghost" d={ghostPath} />
       {/if}
       {#if tPath.line}
         <path class="t-area" d={tPath.area} />
+        {#if spreadPath}
+          <path class="t-spread" d={spreadPath} />
+        {/if}
+        {#each pinPaths as d, i (i)}
+          <path class={`t-pin pin-${i % DASHES.length}`} {d} stroke-dasharray={DASHES[i % DASHES.length]} />
+        {/each}
+        {#if warmPath}
+          <path class="t-warm" d={warmPath} />
+        {/if}
         <path class="t-line" d={tPath.line} />
       {:else}
         <rect class="skeleton" x={tX0 + 1} y={pad.top + 1} width={tW * 0.5} height={plotH - 2} />
       {/if}
     </g>
+
+    {#if legend.length}
+      <g class="legend" transform={`translate(${tX0 + tW - 8} ${pad.top + 14})`}>
+        {#each legend as item, i (i)}
+          <g transform={`translate(0 ${i * 16})`}>
+            <text class="legend-text" x="-26" y="0" text-anchor="end" dominant-baseline="central">{item.label}</text>
+            <line class={`legend-${item.cls}`} x1="-20" x2="0" y1="0" y2="0" stroke-dasharray={item.dash || undefined} />
+          </g>
+        {/each}
+      </g>
+    {/if}
+
+    {#if hoverI !== null && !dragging && hoverI !== index}
+      <g class="hover" transform={`translate(0 ${y(energies[hoverI]).toFixed(1)})`} aria-hidden="true">
+        <line x1={tX0} x2={tX0 + tW} y1="0" y2="0" />
+        <text class="hover-text" x={tX0 + 6} y="-6">
+          {fmtE(energies[hoverI])} eV{Number.isNaN(hoverT) ? '' : `, T = ${hoverT.toFixed(2)}`}
+        </text>
+      </g>
+    {/if}
 
     <g class="cursor" style:transform={`translateY(${cursorY.toFixed(1)}px)`}>
       <line x1={pad.left - 4} x2={tX0 + tW} y1="0" y2="0" />
@@ -301,6 +402,57 @@
   }
   .stale {
     opacity: 0.45;
+  }
+  .t-spread {
+    fill: var(--color-paper-3);
+    opacity: 0.8;
+  }
+  .t-pin,
+  .legend-pin {
+    fill: none;
+    stroke: var(--color-ink-2);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .pin-0 {
+    stroke: var(--color-series-1);
+  }
+  .pin-1 {
+    stroke: var(--color-series-2);
+  }
+  .pin-2 {
+    stroke: var(--color-series-3);
+  }
+  .t-warm,
+  .legend-warm {
+    fill: none;
+    stroke: var(--color-ink);
+    stroke-opacity: 0.22;
+    stroke-width: 5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .legend-mean {
+    stroke: var(--color-ink);
+    stroke-width: 1.5;
+  }
+  .legend-text,
+  .hover-text {
+    font-family: var(--font-body);
+    font-size: 11px;
+    fill: var(--color-ink-2);
+    paint-order: stroke;
+    stroke: var(--color-cotton);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+  }
+  .hover line {
+    stroke: var(--color-rule-2);
+    stroke-width: 1;
+  }
+  .bias {
+    fill: var(--color-accent);
+    opacity: 0.12;
   }
   .t-ghost {
     fill: none;

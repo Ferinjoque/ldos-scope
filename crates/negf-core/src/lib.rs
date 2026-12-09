@@ -11,4 +11,4 @@ pub mod rgf;
 pub use lattice::{Device, UnitCell};
 pub use lead::{LeadSide, bands};
 pub use potential::{Gate, Potential};
-pub use rgf::{DEFAULT_ETA, EnergyPoint, LEAD_ETA, Solver};
+pub use rgf::{DEFAULT_ETA, Detail, EnergyPoint, LEAD_ETA, Solver};

@@ -63,3 +63,28 @@ export function cssGradient(direction = 'to right'): string {
   for (let i = 0; i <= steps; i++) parts.push(`${LUT_CSS[lutIndex(i / steps)]} ${((100 * i) / steps).toFixed(1)}%`);
   return `linear-gradient(${direction}, ${parts.join(', ')})`;
 }
+
+const scales = new WeakMap<ArrayLike<number>, number>();
+
+/**
+ * Top of the colour scale for one set of atom values: the 99th percentile,
+ * but never below 2.2 times the median. A localised state (an edge, a
+ * vacancy) saturates to ink while the bulk stays light; a uniform spread
+ * lands mid-scale. Vacancies are left out. Remembered per array, so moving
+ * back to an energy already seen costs nothing.
+ */
+export function colourScale(values: ArrayLike<number> & object, vacancies: ArrayLike<boolean | number>): number {
+  const known = scales.get(values);
+  if (known !== undefined) return known;
+  const live = new Float64Array(values.length);
+  let n = 0;
+  for (let i = 0; i < values.length; i++) if (!vacancies[i]) live[n++] = values[i];
+  let max = 0;
+  if (n) {
+    // A typed array sorts numerically, natively, with no comparator calls.
+    const sorted = live.subarray(0, n).sort();
+    max = Math.max(sorted[Math.min(n - 1, Math.floor(n * 0.99))], 2.2 * sorted[Math.floor(n / 2)]);
+  }
+  scales.set(values, max);
+  return max;
+}

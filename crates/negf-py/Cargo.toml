@@ -1,0 +1,12 @@
+[package]
+name = "negf-py"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "ldos_scope"
+crate-type = ["cdylib"]
+
+[dependencies]
+negf-core = { version = "0.1.0", path = "../negf-core" }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }

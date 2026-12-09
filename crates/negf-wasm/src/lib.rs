@@ -2,7 +2,18 @@
 //! same config, so every worker holds the identical device (disorder is
 //! seeded) and solves its own share of the energies.
 
+use negf_core::lead::LeadCache;
 use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands};
+use std::sync::{Arc, OnceLock};
+
+/// One lead cache per worker, kept across devices: a drag of the gate,
+/// disorder or a removed atom keeps the leads, so after the first sweep the
+/// worker stops recomputing them. 48 MB holds every energy of the largest
+/// ribbon a worker is likely to be handed.
+fn lead_cache() -> Arc<LeadCache> {
+    static CACHE: OnceLock<Arc<LeadCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Arc::new(LeadCache::new(48 << 20))).clone()
+}
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -14,12 +25,16 @@ enum LatticeConfig {
         width: usize,
         #[serde(default = "graphene_t")]
         hopping: f64,
+        #[serde(default)]
+        nnn_hopping: f64,
     },
     /// Armchair graphene ribbon, `width` dimer lines.
     Armchair {
         width: usize,
         #[serde(default = "graphene_t")]
         hopping: f64,
+        #[serde(default)]
+        nnn_hopping: f64,
     },
     /// Simple-cubic wire with a `width` by `height` cross-section.
     Cubic {
@@ -29,6 +44,8 @@ enum LatticeConfig {
         hopping: f64,
         #[serde(default = "cubic_a")]
         spacing: f64,
+        #[serde(default)]
+        nnn_hopping: f64,
     },
 }
 
@@ -60,6 +77,7 @@ struct PotentialConfig {
     vacancy_fraction: f64,
     vacancies: Vec<usize>,
     seed: u64,
+    edge_roughness: f64,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +87,9 @@ struct Config {
     cells: usize,
     #[serde(default)]
     potential: PotentialConfig,
+    /// Perpendicular magnetic field, tesla.
+    #[serde(default)]
+    field: f64,
     eta: Option<f64>,
 }
 
@@ -79,7 +100,10 @@ const MAX_CELLS: usize = 2000;
 #[wasm_bindgen]
 pub struct Simulation {
     device: Device,
-    solver: Solver,
+    /// Built on first use: the main thread makes a Simulation only for the
+    /// geometry and bands and never solves, so it never pays for this.
+    solver: std::cell::OnceCell<Solver>,
+    eta: f64,
 }
 
 #[wasm_bindgen]
@@ -89,18 +113,23 @@ impl Simulation {
     pub fn new(config: JsValue) -> Result<Simulation, JsError> {
         let cfg: Config = serde_wasm_bindgen::from_value(config)?;
         let cell = match cfg.lattice {
-            LatticeConfig::Zigzag { width, hopping } => {
-                UnitCell::zigzag_ribbon(width, C_C, hopping)
-            }
-            LatticeConfig::Armchair { width, hopping } => {
-                UnitCell::armchair_ribbon(width, C_C, hopping)
-            }
+            LatticeConfig::Zigzag {
+                width,
+                hopping,
+                nnn_hopping,
+            } => UnitCell::zigzag_ribbon(width, C_C, hopping).with_nnn(nnn_hopping),
+            LatticeConfig::Armchair {
+                width,
+                hopping,
+                nnn_hopping,
+            } => UnitCell::armchair_ribbon(width, C_C, hopping).with_nnn(nnn_hopping),
             LatticeConfig::Cubic {
                 width,
                 height,
                 hopping,
                 spacing,
-            } => UnitCell::cubic_wire(width, height, spacing, hopping),
+                nnn_hopping,
+            } => UnitCell::cubic_wire(width, height, spacing, hopping).with_nnn(nnn_hopping),
         };
         if cell.is_empty() || cell.len() > MAX_CELL {
             return Err(JsError::new(&format!(
@@ -123,10 +152,10 @@ impl Simulation {
             vacancy_fraction: p.vacancy_fraction,
             vacancies: p.vacancies,
             seed: p.seed,
+            edge_roughness: p.edge_roughness.clamp(0.0, 1.0),
         };
-        let device = Device::new(cell, cfg.cells, &potential);
-        let solver = Solver::new(&device, cfg.eta.unwrap_or(DEFAULT_ETA));
-        Ok(Simulation { device, solver })
+        let device = Device::with_field(cell, cfg.cells, &potential, cfg.field);
+        Ok(Simulation { device, solver: std::cell::OnceCell::new(), eta: cfg.eta.unwrap_or(DEFAULT_ETA) })
     }
 
     #[wasm_bindgen(getter, js_name = atomCount)]
@@ -163,6 +192,12 @@ impl Simulation {
         self.device.vacancy.iter().map(|&v| v as u8).collect()
     }
 
+    /// 1 for atoms that edge roughness may remove, 0 otherwise.
+    #[wasm_bindgen(js_name = edgeAtoms)]
+    pub fn edge_atoms(&self) -> Vec<u8> {
+        self.device.edge.iter().map(|&v| v as u8).collect()
+    }
+
     /// Onsite potential per atom, eV. Vacancies report 0.
     pub fn onsite(&self) -> Vec<f32> {
         self.device
@@ -180,13 +215,62 @@ impl Simulation {
     }
 
     pub fn solve(&self, energy: f64) -> Point {
-        let p = self.solver.solve(energy);
+        let p = self.solver().solve(energy);
         Point {
             energy: p.energy,
             transmission: p.transmission,
             dos: p.dos,
             ldos: p.ldos.into_iter().map(|v| v as f32).collect(),
+            channels: p.channels,
         }
+    }
+
+    /// Transmission only, for disorder ensembles. Skips the LDOS pass.
+    #[wasm_bindgen(js_name = solveTransmission)]
+    pub fn solve_transmission(&self, energy: f64) -> f64 {
+        self.solver().transmission(energy)
+    }
+
+    /// Bond currents and one eigenchannel density at `energy`. `channel` is
+    /// -1 for none, otherwise the index counting from the largest eigenvalue.
+    pub fn detail(&self, energy: f64, channel: i32) -> Detail {
+        let d = self.solver().detail(energy, usize::try_from(channel).ok());
+        Detail {
+            bond_current: d.bond_current.into_iter().map(|v| v as f32).collect(),
+            channel_density: d.channel_density.into_iter().map(|v| v as f32).collect(),
+            channels: d.channels,
+        }
+    }
+}
+
+#[wasm_bindgen]
+pub struct Detail {
+    bond_current: Vec<f32>,
+    channel_density: Vec<f32>,
+    channels: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl Detail {
+    /// Signed current per bond in `bonds()` order, positive from the first
+    /// atom of a pair to the second. A left-injected state: the total across
+    /// any cut is T(E). Moves the buffer out, so call it once.
+    #[wasm_bindgen(js_name = takeBondCurrent)]
+    pub fn take_bond_current(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.bond_current)
+    }
+
+    /// Channel density per atom, empty when no channel was asked for. Moves
+    /// the buffer out, so call it once.
+    #[wasm_bindgen(js_name = takeChannelDensity)]
+    pub fn take_channel_density(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.channel_density)
+    }
+
+    /// Transmission eigenvalues, largest first. Moves the buffer out.
+    #[wasm_bindgen(js_name = takeChannels)]
+    pub fn take_channels(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.channels)
     }
 }
 
@@ -196,6 +280,7 @@ pub struct Point {
     pub transmission: f64,
     pub dos: f64,
     ldos: Vec<f32>,
+    channels: Vec<f64>,
 }
 
 #[wasm_bindgen]
@@ -204,5 +289,18 @@ impl Point {
     #[wasm_bindgen(js_name = takeLdos)]
     pub fn take_ldos(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.ldos)
+    }
+
+    /// Transmission eigenvalues above 1e-6, largest first. Moves the buffer
+    /// out, so call it once.
+    #[wasm_bindgen(js_name = takeChannels)]
+    pub fn take_channels(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.channels)
+    }
+}
+
+impl Simulation {
+    fn solver(&self) -> &Solver {
+        self.solver.get_or_init(|| Solver::new(&self.device, self.eta).with_lead_cache(lead_cache()))
     }
 }

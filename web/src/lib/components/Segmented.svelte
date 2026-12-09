@@ -4,9 +4,10 @@
     options: { value: T; label: string }[];
     value: T;
     onchange: (value: T) => void;
+    small?: boolean;
   }
 
-  let { label, options, value, onchange }: Props = $props();
+  let { label, options, value, onchange, small = false }: Props = $props();
 
   let buttons: HTMLButtonElement[] = $state([]);
   const at = $derived(Math.max(0, options.findIndex((o) => o.value === value)));
@@ -21,7 +22,7 @@
   }
 </script>
 
-<div class="groove" role="radiogroup" aria-label={label} style:--count={options.length}>
+<div class="groove" class:small role="radiogroup" aria-label={label} style:--count={options.length}>
   <span class="pill" style:transform={`translateX(${at * 100}%)`} aria-hidden="true"></span>
   {#each options as o, i (o.value)}
     <button
@@ -87,6 +88,24 @@
     outline: 2px solid var(--color-focus);
     outline-offset: 1px;
     transition: none;
+  }
+  .small button {
+    min-height: 32px;
+    padding: 0 var(--space-sm);
+    font-size: 12px;
+  }
+  @media (pointer: coarse) {
+    .small button {
+      min-height: 40px;
+    }
+  }
+  .small {
+    background: var(--color-cotton);
+    box-shadow: var(--edge-stock), var(--cast-stock);
+  }
+  .small .pill {
+    background: var(--color-paper-2);
+    box-shadow: none;
   }
   @media (max-width: 40rem) {
     button {

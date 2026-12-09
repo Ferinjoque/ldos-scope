@@ -84,3 +84,89 @@ pub fn bands(h00: &CMat, h01: &CMat, nk: usize) -> (Vec<f64>, Vec<Vec<f64>>) {
     }
     (ks, es)
 }
+
+/// Lead self-energies kept between solves, keyed by the lead Hamiltonian
+/// and the complex energy. The leads do not see the gate, disorder,
+/// vacancies or edits inside the device, so while those change the same
+/// pairs are asked for again and again; this turns those repeats into a
+/// lookup. Entries leave first in, first out once the byte budget is spent.
+pub struct LeadCache {
+    budget: usize,
+    inner: std::sync::Mutex<CacheInner>,
+}
+
+/// (lead fingerprint, energy bits, eta bits).
+type Key = (u64, u64, u64);
+/// Both self-energies and the bytes they take.
+type Entry = (std::sync::Arc<(CMat, CMat)>, usize);
+
+#[derive(Default)]
+struct CacheInner {
+    map: std::collections::HashMap<Key, Entry>,
+    order: std::collections::VecDeque<Key>,
+    bytes: usize,
+    hits: u64,
+    misses: u64,
+}
+
+impl LeadCache {
+    pub fn new(budget_bytes: usize) -> Self {
+        Self { budget: budget_bytes, inner: Default::default() }
+    }
+
+    /// A key for a lead: every entry of H00 and H01, bit for bit.
+    pub fn fingerprint(h00: &CMat, h01: &CMat) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for m in [h00, h01] {
+            (m.nrows(), m.ncols()).hash(&mut h);
+            for j in 0..m.ncols() {
+                for i in 0..m.nrows() {
+                    m[(i, j)].re.to_bits().hash(&mut h);
+                    m[(i, j)].im.to_bits().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
+    /// [`self_energies`] for the lead with this fingerprint, from the cache
+    /// when it holds them.
+    pub fn self_energies(&self, lead: u64, z: c64, h00: &CMat, h01: &CMat) -> std::sync::Arc<(CMat, CMat)> {
+        let key = (lead, z.re.to_bits(), z.im.to_bits());
+        {
+            let mut c = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((v, _)) = c.map.get(&key).cloned() {
+                c.hits += 1;
+                return v;
+            }
+            c.misses += 1;
+        }
+        let value = std::sync::Arc::new(self_energies(z, h00, h01));
+        let size = 2 * h00.nrows() * h00.ncols() * std::mem::size_of::<c64>();
+        let mut c = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if size <= self.budget && !c.map.contains_key(&key) {
+            while c.bytes + size > self.budget {
+                let Some(old) = c.order.pop_front() else { break };
+                if let Some((_, freed)) = c.map.remove(&old) {
+                    c.bytes -= freed;
+                }
+            }
+            c.map.insert(key, (value.clone(), size));
+            c.order.push_back(key);
+            c.bytes += size;
+        }
+        value
+    }
+
+    /// (hits, misses) since the cache was made.
+    pub fn stats(&self) -> (u64, u64) {
+        let c = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (c.hits, c.misses)
+    }
+
+    /// Bytes held.
+    pub fn bytes(&self) -> usize {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).bytes
+    }
+}

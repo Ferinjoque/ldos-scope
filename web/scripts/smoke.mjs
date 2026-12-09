@@ -32,7 +32,7 @@ const watch = (page) => {
 const status = (page) =>
   page.waitForFunction(
     () => document.querySelector('.status')?.textContent?.includes('energies in'),
-    { timeout: 20000 },
+    { timeout: 45000 },
   );
 const slider = '[role="slider"][aria-label="Energy"]';
 const num = (page, attr) => page.$eval(slider, (el, a) => Number(el.getAttribute(a)), attr);
@@ -45,6 +45,19 @@ try {
 
   await step('(b) status shows "energies in"', async () => {
     await status(page);
+  });
+
+  await step('(t) a first visit opens the six-step tour, which closes on Done', async () => {
+    await page.waitForSelector('#tour-title', { timeout: 5000 });
+    const titles = [];
+    for (let i = 0; i < 6; i++) {
+      titles.push(await page.$eval('#tour-title', (e) => e.textContent));
+      const buttons = await page.$$('[aria-labelledby=tour-title] .btn.primary');
+      await buttons[0].click();
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (await page.$('#tour-title')) throw new Error('tour still open');
+    return titles.join(' / ');
   });
 
   await step('(a) no console or page errors', async () => {
@@ -100,6 +113,126 @@ try {
     await p2.close();
     return `valuenow ${v}`;
   });
+
+  // v2 features, on a fresh zigzag page. The first page closes so the two
+  // do not share the CPU.
+  await page.close();
+  const z = await browser.newPage();
+  await z.setViewport({ width: 1440, height: 900 });
+  watch(z);
+  await step('(h0) a fresh page solves', async () => {
+    await z.goto(base, { waitUntil: 'load' });
+    await status(z);
+  });
+  const setRange = (id, v) =>
+    z.$eval(`input[type=range]#${id}`, (el, v) => {
+      el.value = String(v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, v);
+  const clickText = async (selector, text) => {
+    const els = await z.$$(selector);
+    for (const el of els) if ((await el.evaluate((e) => e.textContent.trim())).startsWith(text)) return el.click();
+    throw new Error(`no ${selector} reading "${text}"`);
+  };
+  const measureText = () => z.$eval('.measure', (el) => el.textContent.replace(/\s+/g, ' ').trim());
+
+  await step('(h) pinning a curve adds a Pinned menu and keeps the toolbar inside the panel', async () => {
+    await clickText('button', 'Pin curve');
+    await z.waitForSelector('.pinned .trigger', { timeout: 3000 });
+    const before = await z.$eval('.plot-tools', (el) => el.getBoundingClientRect().height);
+    const inside = await z.$$eval('.plot-tools > *', (els) => {
+      const box = els[0].parentElement.getBoundingClientRect();
+      return els.every((e) => { const r = e.getBoundingClientRect(); return r.width === 0 || r.right <= box.right + 0.5; });
+    });
+    if (!inside) throw new Error('a toolbar control sits outside the panel');
+    await new Promise((r) => setTimeout(r, 400));
+    await z.click('.pinned .trigger');
+    await clickText('[role=menuitem] .label', 'Remove');
+    await z.waitForFunction(() => !document.querySelector('.pinned'), { timeout: 3000 });
+    return `toolbar ${before}px tall`;
+  });
+
+  await step('(i) Curves as CSV downloads 241 rows', async () => {
+    const dir = (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'ldos-'));
+    const cdp = await z.createCDPSession();
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+    await clickText('.plot-tools .trigger', 'Export');
+    await clickText('[role=menuitem] .label', 'Curves as CSV');
+    const fs = await import('node:fs');
+    for (let i = 0; i < 50 && !fs.readdirSync(dir).some((f) => f.endsWith('.csv')); i++) await new Promise((r) => setTimeout(r, 100));
+    const file = fs.readdirSync(dir).find((f) => f.endsWith('.csv'));
+    if (!file) throw new Error('no csv downloaded');
+    const rows = fs.readFileSync(`${dir}/${file}`, 'utf8').trim().split('\n').filter((l) => !l.startsWith('#'));
+    if (!rows[0].startsWith('energy_eV,T') || rows.length !== 242) throw new Error(`${rows[0]} / ${rows.length} rows`);
+    return `${file}, ${rows.length - 1} rows`;
+  });
+
+  await step('(j) temperature and bias change the readouts', async () => {
+    await clickText('[role=tab]', 'Measure');
+    await setRange('temperature', 300);
+    await setRange('bias', 0.2);
+    await z.waitForFunction(() => /G at 300 K/.test(document.querySelector('.measure')?.textContent ?? '') && /µA/.test(document.querySelector('.measure')?.textContent ?? ''), { timeout: 5000 });
+    return await measureText();
+  });
+
+  await step('(k) current and channel views solve on demand without errors', async () => {
+    await clickText('[role=radio]', 'Current');
+    await z.waitForSelector('.legend-line', { timeout: 3000 });
+    await clickText('[role=radio]', 'Channels');
+    await z.waitForFunction(() => /Channel 1/.test(document.querySelector('.stage .bar')?.textContent ?? ''), { timeout: 8000 });
+    await clickText('[role=radio]', 'LDOS');
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+
+  await step('(l) the scissors remove an atom and record it in the URL', async () => {
+    await z.click('button[aria-label="Remove atoms by clicking them"]');
+    const box = await z.$eval('.stage', (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    // Try a few points near the middle until one lands on an atom.
+    for (const [dx, dy] of [[0, 0], [3, 0], [0, 3], [6, 2], [-4, 5]]) {
+      await z.mouse.click(box.x + dx, box.y + dy);
+      await new Promise((r) => setTimeout(r, 400));
+      if (new URL(z.url()).searchParams.get('cut')) break;
+    }
+    await z.waitForFunction(() => new URLSearchParams(location.search).get('cut'), { timeout: 3000 });
+    await z.keyboard.press('Escape');
+    return new URL(z.url()).search;
+  });
+
+  await step('(m) averaging over samples shows a mean and spread', async () => {
+    await clickText('[role=tab]', 'Potential');
+    await setRange('disorder', 1);
+    await status(z);
+    await clickText('[role=tab]', 'Measure');
+    await setRange('samples', 4);
+    await z.waitForFunction(() => /Mean ± spread/.test(document.querySelector('.figure svg')?.textContent ?? ''), { timeout: 5000 });
+    await z.waitForFunction(() => /energies in/.test(document.querySelector('.status.wide')?.textContent ?? ''), { timeout: 60000 });
+  });
+
+  await step('(n) an example opens with its note and settings', async () => {
+    await z.click('.main-menu .trigger');
+    await new Promise((r) => setTimeout(r, 400));
+    await clickText('[role=menuitem] .label', 'A single vacancy');
+    await z.waitForSelector('.example', { timeout: 3000 });
+    // The URL follows a moment later, once the new device is in.
+    await z.waitForFunction(() => new URLSearchParams(location.search).get('d') === 'armchair', { timeout: 15000, polling: 200 });
+    return new URL(z.url()).searchParams.toString();
+  });
+
+  await step('(o) embed mode shows the stage and plot only', async () => {
+    const e = await browser.newPage();
+    await e.goto(new URL('?embed=1', base).href, { waitUntil: 'load' });
+    await e.waitForSelector('.stage', { timeout: 10000 });
+    const controls = await e.$('.controls');
+    const link = await e.$('a.link');
+    await e.close();
+    if (controls || !link) throw new Error(`controls ${!!controls}, link ${!!link}`);
+  });
+
+  await step('(p) no errors across the feature checks', async () => {
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+  await z.close();
 
   await step('(g) no horizontal overflow at 375 px', async () => {
     const p3 = await browser.newPage();

@@ -11,3 +11,43 @@ body {
   min-height: 100dvh;
   background: var(--color-paper);
 }
+
+/* The one button style, shared by every panel. */
+.btn {
+  min-height: 32px;
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-input);
+  background: var(--color-cotton);
+  color: var(--color-print);
+  box-shadow: var(--edge-stock), var(--cast-stock);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out);
+}
+.btn:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--edge-stock), var(--cast-stock-lift);
+}
+.btn:active {
+  transform: translateY(1px);
+  box-shadow: var(--press-groove);
+}
+.btn:disabled {
+  color: var(--color-muted);
+  box-shadow: 0 0 0 1px var(--color-rule);
+  background: var(--color-paper);
+  transform: none;
+  cursor: not-allowed;
+}
+.btn.primary {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+.btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  transition: none;
+}

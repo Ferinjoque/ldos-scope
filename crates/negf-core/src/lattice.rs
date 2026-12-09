@@ -20,7 +20,18 @@ pub struct UnitCell {
     pub nn_dist: f64,
     /// Hopping energy in eV (negative for s or p_z orbitals).
     pub hopping: f64,
+    /// Second-neighbour distance, angstrom.
+    pub nnn_dist: f64,
+    /// Second-neighbour hopping t' in eV. Zero switches it off.
+    pub nnn_hopping: f64,
+    /// Nearest-neighbour count of an atom deep in the bulk lattice. Atoms
+    /// with fewer neighbours in the infinite ribbon are edge atoms.
+    pub bulk_coord: usize,
 }
+
+/// e / hbar in 1 / (tesla angstrom^2): a hop of length dx at mean height y
+/// picks up the Peierls phase -(e/hbar) B y dx.
+pub const E_OVER_HBAR: f64 = 1.519267e-5;
 
 impl UnitCell {
     /// Simple-cubic wire with an `ny` by `nz` cross-section.
@@ -36,6 +47,9 @@ impl UnitCell {
             period: a,
             nn_dist: a,
             hopping,
+            nnn_dist: 2f64.sqrt() * a,
+            nnn_hopping: 0.0,
+            bulk_coord: 6,
         }
     }
 
@@ -84,7 +98,16 @@ impl UnitCell {
             period,
             nn_dist,
             hopping,
+            nnn_dist: 3f64.sqrt() * nn_dist,
+            nnn_hopping: 0.0,
+            bulk_coord: 3,
         }
+    }
+
+    /// The same cell with second-neighbour hopping `t2` eV.
+    pub fn with_nnn(mut self, t2: f64) -> Self {
+        self.nnn_hopping = t2;
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -95,29 +118,97 @@ impl UnitCell {
         self.atoms.is_empty()
     }
 
-    fn is_bond(&self, a: [f64; 3], b: [f64; 3], shift: f64) -> bool {
+    fn is_dist(&self, a: [f64; 3], b: [f64; 3], shift: f64, target: f64) -> bool {
         let d =
             ((b[0] + shift - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
-        (d - self.nn_dist).abs() < TOL * self.nn_dist.max(1.0)
+        (d - target).abs() < TOL * target.max(1.0)
     }
 
-    /// In-cell Hamiltonian H00 and coupling H01 (cell n to cell n + 1).
+    /// In-cell Hamiltonian H00 and coupling H01 (cell n to cell n + 1) with
+    /// no magnetic field.
     pub fn blocks(&self) -> (CMat, CMat) {
+        self.blocks_field(0.0)
+    }
+
+    /// H00 and H01 in a perpendicular field of `field` tesla, Landau gauge
+    /// A = (-B y, 0, 0). Hopping i to j carries exp(i theta) with
+    /// theta = -(e/hbar) B (y_i + y_j)/2 (x_j - x_i), x_j including the cell
+    /// shift. Includes second-neighbour hopping when `nnn_hopping` is not 0.
+    pub fn blocks_field(&self, field: f64) -> (CMat, CMat) {
+        self.build(field, true)
+    }
+
+    /// Nearest-neighbour pattern only, for drawing and edge detection.
+    fn nn_blocks(&self) -> (CMat, CMat) {
+        self.build(0.0, false)
+    }
+
+    fn build(&self, field: f64, with_nnn: bool) -> (CMat, CMat) {
         let n = self.len();
-        let t = c64::new(self.hopping, 0.0);
+        let use_nnn = with_nnn && self.nnn_hopping != 0.0;
+        // Only adjacent cells may couple: nothing sits at a hop distance two
+        // periods away.
+        for a in &self.atoms {
+            for b in &self.atoms {
+                let s = 2.0 * self.period;
+                assert!(
+                    !self.is_dist(*a, *b, s, self.nn_dist)
+                        && !(use_nnn && self.is_dist(*a, *b, s, self.nnn_dist)),
+                    "hopping reaches beyond the adjacent cell"
+                );
+            }
+        }
         let mut h00 = zeros(n);
         let mut h01 = zeros(n);
+        let hop = |i: usize, j: usize, shift: f64| -> Option<c64> {
+            let (a, b) = (self.atoms[i], self.atoms[j]);
+            let t = if self.is_dist(a, b, shift, self.nn_dist) {
+                self.hopping
+            } else if use_nnn && self.is_dist(a, b, shift, self.nnn_dist) {
+                self.nnn_hopping
+            } else {
+                return None;
+            };
+            let theta = -E_OVER_HBAR * field * 0.5 * (a[1] + b[1]) * (b[0] + shift - a[0]);
+            Some(c64::new(t * theta.cos(), t * theta.sin()))
+        };
         for i in 0..n {
             for j in 0..n {
-                if i != j && self.is_bond(self.atoms[i], self.atoms[j], 0.0) {
-                    h00[(i, j)] = t;
+                if i != j
+                    && let Some(h) = hop(i, j, 0.0)
+                {
+                    h00[(i, j)] = h;
                 }
-                if self.is_bond(self.atoms[i], self.atoms[j], self.period) {
-                    h01[(i, j)] = t;
+                if let Some(h) = hop(i, j, self.period) {
+                    h01[(i, j)] = h;
                 }
             }
         }
         (h00, h01)
+    }
+
+    /// True for atoms with fewer than `bulk_coord` nearest neighbours in the
+    /// infinite ribbon, counting both neighbouring cells.
+    pub fn edge_flags(&self) -> Vec<bool> {
+        let (h00, h01) = self.nn_blocks();
+        let n = self.len();
+        (0..n)
+            .map(|i| {
+                let z: usize = (0..n)
+                    .map(|j| {
+                        (h00[(i, j)].norm() > 0.0) as usize
+                            + (h01[(i, j)].norm() > 0.0) as usize
+                            + (h01[(j, i)].norm() > 0.0) as usize
+                    })
+                    .sum();
+                z < self.bulk_coord
+            })
+            .collect()
+    }
+
+    /// Nearest-neighbour hopping pattern (H00, H01), no field, no t'.
+    pub fn nn_pattern(&self) -> (CMat, CMat) {
+        self.nn_blocks()
     }
 }
 
@@ -132,16 +223,27 @@ pub struct Device {
     /// Onsite energy per atom, eV, cell-major.
     pub onsite: Vec<f64>,
     pub vacancy: Vec<bool>,
+    /// Edge candidates: atoms under-coordinated in the infinite ribbon.
+    pub edge: Vec<bool>,
     pub positions: Vec<[f64; 3]>,
-    /// Bonds between device atoms, as index pairs, for drawing.
+    /// Nearest-neighbour bonds between device atoms, as index pairs, for
+    /// drawing. Second-neighbour hops are not listed.
     pub bonds: Vec<[u32; 2]>,
+    /// Perpendicular magnetic field, tesla.
+    pub field: f64,
 }
 
 impl Device {
     pub fn new(cell: UnitCell, n_cells: usize, potential: &Potential) -> Self {
+        Self::with_field(cell, n_cells, potential, 0.0)
+    }
+
+    /// Device in a perpendicular magnetic field of `field` tesla.
+    pub fn with_field(cell: UnitCell, n_cells: usize, potential: &Potential, field: f64) -> Self {
         assert!(n_cells > 0, "a device needs at least one cell");
         assert!(!cell.is_empty(), "a unit cell needs at least one atom");
-        let (h00, h01) = cell.blocks();
+        let (h00, h01) = cell.blocks_field(field);
+        let (nn00, nn01) = cell.nn_pattern();
         let n = cell.len();
         let mut positions = Vec::with_capacity(n * n_cells);
         for c in 0..n_cells {
@@ -150,19 +252,34 @@ impl Device {
             }
         }
         let length = n_cells as f64 * cell.period;
-        let (onsite, vacancy) = potential.sample(&positions, length);
+        let cell_edge = cell.edge_flags();
+        let edge: Vec<bool> = (0..n_cells)
+            .flat_map(|_| cell_edge.iter().copied())
+            .collect();
+        let (onsite, vacancy) = potential.sample_with_edges(&positions, length, &edge);
 
-        let mut bonds = Vec::new();
+        // The bond pattern is the same in every cell: find it once, then
+        // repeat it, in the same order the per-cell scan used to give.
+        let zero = c64::new(0.0, 0.0);
+        let mut pattern = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                if i < j && nn00[(i, j)] != zero {
+                    pattern.push((i, j, true));
+                }
+                if nn01[(i, j)] != zero {
+                    pattern.push((i, j, false));
+                }
+            }
+        }
+        let mut bonds = Vec::with_capacity(n_cells * pattern.len());
         for c in 0..n_cells {
-            for i in 0..n {
-                for j in 0..n {
-                    let gi = (c * n + i) as u32;
-                    if i < j && h00[(i, j)].norm() > 0.0 {
-                        bonds.push([gi, (c * n + j) as u32]);
-                    }
-                    if c + 1 < n_cells && h01[(i, j)].norm() > 0.0 {
-                        bonds.push([gi, ((c + 1) * n + j) as u32]);
-                    }
+            for &(i, j, same) in &pattern {
+                let gi = (c * n + i) as u32;
+                if same {
+                    bonds.push([gi, (c * n + j) as u32]);
+                } else if c + 1 < n_cells {
+                    bonds.push([gi, ((c + 1) * n + j) as u32]);
                 }
             }
         }
@@ -173,8 +290,10 @@ impl Device {
             h01,
             onsite,
             vacancy,
+            edge,
             positions,
             bonds,
+            field,
         }
     }
 

@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
-    Box3, BufferGeometry, DirectionalLight, Float32BufferAttribute, HemisphereLight, IcosahedronGeometry,
-    InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
-    MOUSE, OrthographicCamera, PerspectiveCamera, Raycaster, RingGeometry, Scene, TOUCH, Vector2, Vector3,
+    Box3, BufferGeometry, DirectionalLight, Float32BufferAttribute, HemisphereLight,
+    ConeGeometry, InstancedMesh, LineBasicMaterial, Quaternion, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
+    MOUSE, OrthographicCamera, PerspectiveCamera, RingGeometry, Scene, TOUCH, Vector3,
     WebGLRenderer,
   } from 'three';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { tokenColor } from '../tokens';
+  import { makeImpostor, type Impostor } from '../impostor';
   import type { Geometry } from '../solver/geometry';
   import { LUT_LINEAR, lutIndex } from '../colormap';
 
@@ -18,10 +19,23 @@
     /** Top of the colour scale, states per eV. */
     scaleMax: number;
     flat: boolean;
+    /** Signed current per bond. When set, arrows show it and atoms go quiet. */
+    current?: Float32Array | null;
+    /** Clicks toggle atoms instead of only inspecting them. */
+    editing?: boolean;
     onhover: (atom: number | null) => void;
+    /** A click on an atom, or on the ring of a removed one, in editing mode. */
+    onpick?: (atom: number) => void;
+    label?: string;
+    /** Pixels kept clear at the bottom for a card over the view. */
+    reserve?: number;
+    /** Pixels kept clear at the top for the overlay controls. */
+    reserveTop?: number;
   }
 
-  let { geometry, values, scaleMax, flat, onhover }: Props = $props();
+  let { geometry, values, scaleMax, flat, current: flow = null, editing = false, onhover, onpick, label = '', reserve = 0, reserveTop = 0 }: Props = $props();
+  let arrows: InstancedMesh | null = null;
+  let holeAtoms: number[] = [];
 
   let host: HTMLDivElement;
   let renderer: WebGLRenderer | null = null;
@@ -45,10 +59,9 @@
   let markerScale = 0;
   let cam: { from: number[]; to: number[]; t: number } | null = null;
 
-  const raycaster = new Raycaster();
-  const pointer = new Vector2();
   // Read once from the CSS tokens, so the 3D view and the page share a palette.
   const idle = tokenColor('--color-rule-2');
+  const quiet = tokenColor('--color-paper-3');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 
   // One loop renders a frame whenever something changed and keeps running
@@ -103,12 +116,12 @@
   // Materials live as long as the view. Making new ones per rebuild would
   // recompile shaders on every slider step. They stay transparent so a
   // fade never switches shader programs.
-  let mats: { atom: MeshLambertMaterial; bond: LineBasicMaterial; hole: MeshBasicMaterial } | null = null;
-  const spheres = new Map<number, IcosahedronGeometry>();
+  let mats: { atom: MeshLambertMaterial; bond: LineBasicMaterial; hole: MeshBasicMaterial; arrow: MeshBasicMaterial } | null = null;
+  let impostor: Impostor | null = null;
 
   function setOpacity(o: number) {
     if (!mats) return;
-    for (const m of [mats.atom, mats.bond, mats.hole]) m.opacity = o;
+    for (const m of [mats.atom, mats.bond, mats.hole, mats.arrow]) m.opacity = o;
   }
 
   function drop(obj: Mesh | LineSegments | InstancedMesh | null, keepGeometry = false) {
@@ -139,6 +152,8 @@
     drop(atoms, true);
     drop(bonds);
     drop(holes);
+    drop(arrows);
+    arrows = null;
     const n = g.atoms;
     const p = g.positions;
     const bbox = new Box3();
@@ -146,15 +161,14 @@
     for (let i = 0; i < n; i++) bbox.expandByPoint(v.set(p[3 * i], p[3 * i + 1], p[3 * i + 2]));
     const radius = (flat ? 1.42 : 2.5) * 0.36;
 
-    let sphere = spheres.get(radius);
-    if (!sphere) spheres.set(radius, (sphere = new IcosahedronGeometry(radius, 2)));
-    atoms = new InstancedMesh(sphere, mats.atom, n);
+    impostor!.setRadius(radius);
+    atoms = new InstancedMesh(impostor!.quad, mats.atom, n);
     const m = new Matrix4();
     const gone: number[] = [];
     for (let i = 0; i < n; i++) {
       m.makeTranslation(p[3 * i], p[3 * i + 1], p[3 * i + 2]);
       if (g.vacancies[i]) {
-        m.scale(new Vector3(0, 0, 0));
+        m.scale(v.set(0, 0, 0));
         gone.push(i);
       }
       atoms.setMatrixAt(i, m);
@@ -175,9 +189,11 @@
     scene.add(bonds);
 
     holes = null;
+    holeAtoms = gone;
     if (gone.length) {
       holes = new InstancedMesh(new RingGeometry(radius * 0.55, radius * 0.75, 24), mats.hole, gone.length);
       gone.forEach((i, k) => holes!.setMatrixAt(k, m.makeTranslation(p[3 * i], p[3 * i + 1], p[3 * i + 2] + 0.01)));
+      holes.computeBoundingSphere();
       holes.instanceMatrix.needsUpdate = true;
       scene.add(holes);
     }
@@ -221,7 +237,7 @@
       // In a portrait frame the ribbon turns to run top to bottom. The fit
       // keeps it inside the box left by the colour bar and the readout.
       const portrait = w / h < 0.9;
-      const pad = { top: 64, bottom: portrait ? 96 : 72, side: 20 };
+      const pad = { top: Math.max(64, reserveTop + 20), bottom: Math.max(portrait ? 96 : 72, reserve), side: 20 };
       const boxW = Math.max(1, w - 2 * pad.side);
       const boxH = Math.max(1, h - pad.top - pad.bottom);
       const [cw, ch] = portrait ? [view.sy, view.span] : [view.span, view.sy];
@@ -229,9 +245,17 @@
       const off = (s * (pad.bottom - pad.top)) / 2;
       return [-(s * w) / 2, (s * w) / 2, (s * h) / 2 + off, -(s * h) / 2 + off, view.cx, view.cy, 100, portrait ? 1 : 0, 1];
     }
+    // A wire is long and thin: look at it from the front and a little above,
+    // so its length runs across the stage, and fit that length to the width
+    // with a small margin. The cross-section still has to fit the height.
     const aspect = w / h;
-    const d = (view.span * 0.62) / Math.tan((16 * Math.PI) / 180) / Math.min(aspect, 1.6);
-    return [0, 0, 0, 0, view.cx - d * 0.25, view.cy - d * 0.62, view.cz + d * 0.74, 0, 1];
+    const tan = Math.tan((16 * Math.PI) / 180);
+    const across = (view.span * 0.54) / (tan * aspect);
+    const tall = (view.sy * 1.6) / tan;
+    const d = Math.max(across, tall);
+    const dir = [-0.12, -0.86, 0.5];
+    const n = Math.hypot(...dir);
+    return [0, 0, 0, 0, view.cx + (d * dir[0]) / n, view.cy + (d * dir[1]) / n, view.cz + (d * dir[2]) / n, 0, 1];
   }
 
   function apply(f: number[]) {
@@ -285,7 +309,9 @@
     const aspect = (host.clientWidth || 1) / (host.clientHeight || 1);
     if (flat) {
       camera = new OrthographicCamera(-1, 1, 1, -1, -1000, 1000);
+      impostor?.setOrthographic(true);
     } else {
+      impostor?.setOrthographic(false);
       camera = new PerspectiveCamera(32, aspect, 0.1, 5000);
       camera.up.set(0, 0, 1);
     }
@@ -304,6 +330,13 @@
     requestRender();
   }
 
+  /** The view as a PNG data URL, drawn fresh so the buffer is not empty. */
+  export function snapshot(): string | null {
+    if (!renderer || !camera) return null;
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL('image/png');
+  }
+
   export function resetView() {
     fit(true);
   }
@@ -312,8 +345,15 @@
     if (!atoms || !geometry) return;
     const n = geometry.atoms;
     if (target.length !== n * 3) target = new Float32Array(n * 3);
-    if (!values || values.length !== n) {
-      for (let i = 0; i < n; i++) target.set([idle.r, idle.g, idle.b], i * 3);
+    if (flow || !values || values.length !== n) {
+      // With current shown, atoms step back to a pale ground so the arrows
+      // carry the view; with nothing to show yet they wait in the idle tone.
+      const c = flow ? quiet : idle;
+      for (let i = 0; i < n * 3; i += 3) {
+        target[i] = c.r;
+        target[i + 1] = c.g;
+        target[i + 2] = c.b;
+      }
     } else {
       const inv = scaleMax > 0 ? 1 / scaleMax : 0;
       for (let i = 0; i < n; i++) {
@@ -324,16 +364,134 @@
       }
     }
     if (reduce.matches) shown.set(target);
+    drawArrows();
     requestRender();
   }
 
-  function pick(ev: PointerEvent) {
-    if (!atoms || !geometry || !camera || ev.buttons) return;
+  const up = new Vector3(0, 1, 0);
+  const dir = new Vector3();
+  const q = new Quaternion();
+  const scale = new Vector3();
+  const mid = new Vector3();
+
+  /** One cone per bond, pointing along the current, sized by its share of the largest. */
+  function drawArrows() {
+    if (!geometry || !mats) return;
+    const b = geometry.bonds;
+    const count = b.length / 2;
+    if (!flow || flow.length !== count) {
+      if (arrows) arrows.visible = false;
+      return;
+    }
+    const nn = flat ? 1.42 : 2.5;
+    if (!arrows || arrows.count !== count) {
+      drop(arrows);
+      arrows = new InstancedMesh(new ConeGeometry(nn * 0.22, nn * 0.8, 12), mats.arrow, count);
+      arrows.renderOrder = 5;
+      scene.add(arrows);
+    }
+    let max = 0;
+    for (let k = 0; k < count; k++) max = Math.max(max, Math.abs(flow[k]));
+    const p = geometry.positions;
+    const m = new Matrix4();
+    for (let k = 0; k < count; k++) {
+      const i = b[2 * k], j = b[2 * k + 1];
+      const f = max > 0 ? Math.abs(flow[k]) / max : 0;
+      mid.set((p[3 * i] + p[3 * j]) / 2, (p[3 * i + 1] + p[3 * j + 1]) / 2, (p[3 * i + 2] + p[3 * j + 2]) / 2 + 0.05);
+      dir.set(p[3 * j] - p[3 * i], p[3 * j + 1] - p[3 * i + 1], p[3 * j + 2] - p[3 * i + 2]).normalize();
+      if (flow[k] < 0) dir.negate();
+      q.setFromUnitVectors(up, dir);
+      // Arrows under 4 % of the largest are hidden; the rest grow with the root of the current.
+      const s = f < 0.04 ? 0 : 0.35 + 0.65 * Math.sqrt(f);
+      scale.set(s, s, s);
+      arrows.setMatrixAt(k, m.compose(mid, q, scale));
+    }
+    arrows.instanceMatrix.needsUpdate = true;
+    arrows.computeBoundingSphere();
+    arrows.visible = true;
+  }
+
+  let downAt: { x: number; y: number } | null = null;
+  const toClip = new Matrix4();
+  const edge = new Vector3();
+
+  /**
+   * The atom under the pointer, found on screen rather than by a ray. Every
+   * atom (removed ones included) is projected; among those whose disc covers
+   * the pointer the one nearest the camera wins, and when none does, the
+   * nearest centre within a small reach. A ray missed atoms seen edge-on and
+   * at the far end of a tilted view.
+   */
+  function nearestAtom(ev: PointerEvent): number | null {
+    if (!geometry || !camera) return null;
     const r = host.getBoundingClientRect();
-    pointer.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-    raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObject(atoms, false)[0];
-    const id = hit?.instanceId ?? null;
+    const mx = ev.clientX - r.left;
+    const my = ev.clientY - r.top;
+    camera.updateMatrixWorld();
+    toClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const e = toClip.elements;
+    const p = geometry.positions;
+    const n = p.length / 3;
+    // Size of one atom in pixels, measured at the centre of the view.
+    edge.set(view.cx, view.cy, view.cz).project(camera);
+    const cx = edge.x;
+    edge.set(view.cx, view.cy, view.cz).add(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(marker.userData.radius ?? 1)).project(camera);
+    const disc = Math.max(6, (Math.abs(edge.x - cx) / 2) * r.width);
+    const reach = Math.max(14, disc * 1.6);
+    let front = -1;
+    let frontZ = Infinity;
+    let near = -1;
+    let nearD = reach;
+    for (let i = 0; i < n; i++) {
+      const x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
+      const w = e[3] * x + e[7] * y + e[11] * z + e[15];
+      if (w <= 0) continue;
+      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / w + 1) * 0.5 * r.width;
+      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / w) * 0.5 * r.height;
+      const d = Math.hypot(sx - mx, sy - my);
+      if (d <= disc) {
+        const depth = (e[2] * x + e[6] * y + e[10] * z + e[14]) / w;
+        if (depth < frontZ) {
+          frontZ = depth;
+          front = i;
+        }
+      } else if (d < nearD) {
+        nearD = d;
+        near = i;
+      }
+    }
+    const id = front >= 0 ? front : near;
+    return id >= 0 ? id : null;
+  }
+
+  function press(ev: PointerEvent) {
+    downAt = editing && ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null;
+  }
+
+  function release(ev: PointerEvent) {
+    if (!downAt || !editing) return;
+    const moved = Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y);
+    downAt = null;
+    if (moved > 4) return;
+    const id = nearestAtom(ev);
+    if (id !== null) onpick?.(id);
+  }
+
+  // Picking projects every atom, so it runs at most once a frame.
+  let queued: PointerEvent | null = null;
+  function pick(ev: PointerEvent) {
+    if (ev.buttons) return;
+    if (!queued) requestAnimationFrame(() => {
+      const last = queued;
+      queued = null;
+      if (last) pickNow(last);
+    });
+    queued = ev;
+  }
+
+  function pickNow(ev: PointerEvent) {
+    if (!atoms || !geometry || !camera) return;
+    const id = nearestAtom(ev);
     if (id === hovered) return;
     hovered = id;
     if (id === null) {
@@ -345,12 +503,13 @@
       marker.visible = true;
       markerScale = reduce.matches ? 1 : 0;
     }
-    host.style.cursor = id === null ? '' : 'crosshair';
+    host.style.cursor = id === null ? '' : editing ? 'pointer' : 'crosshair';
     requestRender();
     onhover(id);
   }
 
   function leave() {
+    queued = null;
     if (hovered === null) return;
     hovered = null;
     marker.visible = false;
@@ -373,7 +532,9 @@
       atom: new MeshLambertMaterial({ transparent: true }),
       bond: new LineBasicMaterial({ color: tokenColor('--color-rule-2'), transparent: true }),
       hole: new MeshBasicMaterial({ color: tokenColor('--color-muted'), transparent: true }),
+      arrow: new MeshBasicMaterial({ color: tokenColor('--color-ink'), transparent: true, depthTest: false }),
     };
+    impostor = makeImpostor(mats.atom);
     scene.add(new HemisphereLight(tokenColor('--color-cotton'), tokenColor('--color-desk'), 2.1));
     const sun = new DirectionalLight(0xffffff, 1.3);
     // One light, from the upper left, as everywhere else on the page.
@@ -401,7 +562,8 @@
       cancelAnimationFrame(frame);
       controls?.dispose();
       if (mats) for (const m of Object.values(mats)) m.dispose();
-      for (const g of spheres.values()) g.dispose();
+      arrows?.geometry.dispose();
+      impostor?.quad.dispose();
       renderer?.dispose();
       renderer = null;
     };
@@ -411,9 +573,20 @@
     if (geometry && renderer) build(geometry);
   });
 
+  // The fit moves out of the way of a card, and back when it closes.
+  let lastReserve = 0;
+  $effect(() => {
+    const key = reserve * 10000 + reserveTop;
+    if (key !== lastReserve && camera) {
+      lastReserve = key;
+      untrack(() => fit(true));
+    }
+  });
+
   $effect(() => {
     values;
     scaleMax;
+    flow;
     paint();
   });
 </script>
@@ -421,10 +594,13 @@
 <div
   class="viewport"
   bind:this={host}
+  class:editing
   onpointermove={pick}
   onpointerleave={leave}
+  onpointerdowncapture={press}
+  onpointerupcapture={release}
   role="img"
-  aria-label={geometry ? `${geometry.atoms} atoms coloured by local density of states` : 'Device view loading'}
+  aria-label={geometry ? `${geometry.atoms} atoms, ${label}` : 'Device view loading'}
 >
   {#if failed}
     <p class="fallback">WebGL is off in this browser. The plots still work.</p>
@@ -436,6 +612,9 @@
     position: absolute;
     inset: 0;
     touch-action: none;
+  }
+  .viewport.editing {
+    cursor: cell;
   }
   .viewport :global(canvas) {
     display: block;

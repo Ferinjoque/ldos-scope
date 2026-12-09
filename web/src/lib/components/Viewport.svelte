@@ -9,6 +9,7 @@
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { tokenColor } from '../tokens';
   import { makeImpostor, type Impostor } from '../impostor';
+  import { pickAtom } from '../pick';
   import type { Geometry } from '../solver/geometry';
   import { LUT_LINEAR, lutIndex } from '../colormap';
 
@@ -412,56 +413,20 @@
   }
 
   let downAt: { x: number; y: number } | null = null;
-  const toClip = new Matrix4();
-  const edge = new Vector3();
 
-  /**
-   * The atom under the pointer, found on screen rather than by a ray. Every
-   * atom (removed ones included) is projected; among those whose disc covers
-   * the pointer the one nearest the camera wins, and when none does, the
-   * nearest centre within a small reach. A ray missed atoms seen edge-on and
-   * at the far end of a tilted view.
-   */
+  /** The atom under the pointer; removed atoms are picked by their ring so they can be put back. */
   function nearestAtom(ev: PointerEvent): number | null {
     if (!geometry || !camera) return null;
     const r = host.getBoundingClientRect();
-    const mx = ev.clientX - r.left;
-    const my = ev.clientY - r.top;
     camera.updateMatrixWorld();
-    toClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const e = toClip.elements;
-    const p = geometry.positions;
-    const n = p.length / 3;
-    // Size of one atom in pixels, measured at the centre of the view.
-    edge.set(view.cx, view.cy, view.cz).project(camera);
-    const cx = edge.x;
-    edge.set(view.cx, view.cy, view.cz).add(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(marker.userData.radius ?? 1)).project(camera);
-    const disc = Math.max(6, (Math.abs(edge.x - cx) / 2) * r.width);
-    const reach = Math.max(14, disc * 1.6);
-    let front = -1;
-    let frontZ = Infinity;
-    let near = -1;
-    let nearD = reach;
-    for (let i = 0; i < n; i++) {
-      const x = p[3 * i], y = p[3 * i + 1], z = p[3 * i + 2];
-      const w = e[3] * x + e[7] * y + e[11] * z + e[15];
-      if (w <= 0) continue;
-      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / w + 1) * 0.5 * r.width;
-      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / w) * 0.5 * r.height;
-      const d = Math.hypot(sx - mx, sy - my);
-      if (d <= disc) {
-        const depth = (e[2] * x + e[6] * y + e[10] * z + e[14]) / w;
-        if (depth < frontZ) {
-          frontZ = depth;
-          front = i;
-        }
-      } else if (d < nearD) {
-        nearD = d;
-        near = i;
-      }
-    }
-    const id = front >= 0 ? front : near;
-    return id >= 0 ? id : null;
+    const gone = geometry.vacancies;
+    return pickAtom(
+      geometry.positions,
+      { view: camera.matrixWorldInverse.elements, proj: camera.projectionMatrix.elements, width: r.width, height: r.height },
+      ev.clientX - r.left,
+      ev.clientY - r.top,
+      { radius: marker.userData.radius ?? 1, scale: (i) => (gone[i] ? 0.75 : 1) },
+    );
   }
 
   function press(ev: PointerEvent) {

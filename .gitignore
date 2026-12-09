@@ -3,3 +3,6 @@
 /web/src/wasm
 node_modules
 dist
+web/.shots
+web/.hallmark/shots
+web/.taste-skill

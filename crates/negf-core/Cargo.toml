@@ -2,6 +2,7 @@
 name = "negf-core"
 version = "0.1.0"
 edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg"] }

@@ -816,6 +816,7 @@
     <p>
       Everything runs in this tab. Nothing is sent to a server.
     </p>
+    <p class="credit">By Fernando Injoque. Free for noncommercial use. For commercial use, write to <a href="mailto:collab@injoque.dev">collab@injoque.dev</a>.</p>
     <form method="dialog"><button class="btn">Close</button></form>
   </dialog>
 {/if}
@@ -950,6 +951,10 @@
   .about h2 {
     font-size: 16px;
     font-weight: 600;
+  }
+  .about .credit {
+    font-size: 12px;
+    color: var(--color-muted);
   }
   .about p {
     font-size: 14px;

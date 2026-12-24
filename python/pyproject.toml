@@ -5,10 +5,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ldos-export"
 version = "0.1.0"
-description = "Write quantum transport results, from Kwant or plain arrays, as files that ldos-scope opens"
+description = "Open quantum transport results from Kwant, or from plain arrays, in the ldos-scope viewer"
+readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
+license-files = ["LICENSE.md"]
+authors = [{ name = "Fernando Injoque" }]
+keywords = ["kwant", "quantum transport", "tight binding", "local density of states", "visualization", "jupyter"]
+classifiers = [
+  "Framework :: Jupyter",
+  "Intended Audience :: Education",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = ["numpy"]
+
+[project.urls]
+Homepage = "https://ferinjoque.github.io/ldos-scope/"
+Source = "https://github.com/Ferinjoque/ldos-scope"
+Issues = "https://github.com/Ferinjoque/ldos-scope/issues"
 
 [tool.setuptools]
 py-modules = ["ldos_export"]

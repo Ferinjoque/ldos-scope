@@ -95,9 +95,13 @@ with a recursive sweep along the device, one cell at a time, so the cost grows l
 
 $$T(E) = \mathrm{Tr}\left[\Gamma_L\, G\, \Gamma_R\, G^\dagger\right], \qquad \Gamma_{L,R} = i\left(\Sigma_{L,R} - \Sigma_{L,R}^\dagger\right), \qquad \rho_i(E) = -\frac{1}{\pi}\,\mathrm{Im}\, G_{ii}(E).$$
 
-The device uses η = 10<sup>−9</sup> eV. The leads use at least 10<sup>−5</sup> eV, because decimation loses precision near commensurate energies when η is tiny. The lead bands on the left of the plot come from H(k) = H<sub>00</sub> + H<sub>01</sub>e<sup>ik</sup> + h.c.
+The device uses η = 10<sup>−9</sup> eV. The leads use at least 10<sup>−5</sup> eV, because decimation loses precision near commensurate energies when η is tiny. The app and the Python bindings solve 0.1 meV above the energy you ask for, since a symmetric lattice is singular at round energies such as E = 0. T comes from the corner block G<sub>1N</sub> as a product, so a tunnelling probability of 10<sup>−13</sup> keeps its digits. The lead bands on the left of the plot come from H(k) = H<sub>00</sub> + H<sub>01</sub>e<sup>ik</sup> + h.c.
 
-Bond currents and eigenchannels come from a second pass at the energy under the cursor. Currents are normalised to the flux of a state injected from the left lead, so they sum to T(E) across any plane through the device. Transmission eigenvalues are the eigenvalues of the transmission matrix t<sup>†</sup>t, which add up to T(E), and each channel's density is the density of its scattering state. The measures follow from T(E) and the channels. The conductance is G = (2e²/h) ∫ T(E) (−∂f/∂E) dE, the current at bias V is I = (2e/h) ∫ T(E) [f(E − μ − eV/2) − f(E − μ + eV/2)] dE using the zero-bias T(E), the Fano factor is Σ T<sub>n</sub>(1 − T<sub>n</sub>) / Σ T<sub>n</sub>, and the localisation length ξ comes from ⟨ln T⟩ = −2L/ξ averaged over disorder samples.
+Bond currents and eigenchannels come from a second pass at the energy under the cursor. Currents are normalised to the flux of a state injected from the left lead, so they sum to T(E) across any plane through the device. Transmission eigenvalues are the eigenvalues of the transmission matrix t<sup>†</sup>t, which add up to T(E), and each channel's density is the density of its scattering state. The measures follow from T(E) and the channels. The conductance is G = (2e²/h) ∫ T(E) (−∂f/∂E) dE, the current at bias V is I = (2e/h) ∫ T(E) [f(E − μ − eV/2) − f(E − μ + eV/2)] dE using the zero-bias T(E), the Fano factor is Σ T<sub>n</sub>(1 − T<sub>n</sub>) / Σ T<sub>n</sub>, and the localisation length ξ comes from ⟨ln T⟩ = −2L/ξ averaged over disorder samples. Some papers define ξ without the 2, which halves it.
+
+The model leaves out spin and the interactions between electrons, and a bias doesn't bend the potential inside the device. T counts one spin, and the factor 2 in the conductance adds the other. With nearest-neighbour hopping every third armchair width is metallic, while [first-principles calculations](https://arxiv.org/abs/cond-mat/0611602) find a small gap in all of them.
+
+The methods follow [López Sancho et al. (1985)](https://doi.org/10.1088/0305-4608/15/4/009) for the leads and [Lewenkopf and Mucciolo (2013)](https://arxiv.org/abs/1304.3934) for the recursive sweep.
 
 The solver is pure Rust on [faer](https://github.com/sarah-quinones/faer-rs) and builds unchanged for native targets and for WebAssembly with SIMD. The page splits the energies of a sweep across one worker per spare core and solves the energy under the cursor first. Each worker caches the lead self-energies, so changing a gate or cutting an atom only re-runs the device sweep.
 
@@ -118,7 +122,9 @@ The page never blocks while it solves. Dragging a slider, scrubbing the energy o
 
 ## Tests
 
-The solver tests in `crates/negf-core/tests` check results with known answers. A 1D chain has T = 1 inside its band and 0 outside. A clean wire's T(E) counts its open transverse modes exactly. A zigzag ribbon carries one channel near E = 0, armchair ribbons fall into their metallic and gapped width families, and a mirrored device has the same T. In a strong field a zigzag ribbon shows the first quantum Hall plateau, and two-terminal transmission is even in B.
+The solver tests in `crates/negf-core/tests` check results with known answers. A 1D chain has T = 1 inside its band and 0 outside. A clean wire's T(E) counts its open transverse modes exactly. A zigzag ribbon carries one channel near E = 0, armchair ribbons fall into their metallic and gapped width families, and a mirrored device has the same T. In a strong field a zigzag ribbon shows the first quantum Hall plateau, and two-terminal transmission is even in B. A square barrier follows the exact tunnelling formula down to T = 10<sup>−24</sup>.
+
+I also rebuilt 11 devices in Kwant from their atom positions, with disorder, gates, vacancies, rough edges, fields and second-neighbour hopping, and compared T, the LDOS, every bond current and the channels at 33 energies. T agrees to within 5 × 10<sup>−5</sup> and tunnelling probabilities of 10<sup>−13</sup> agree to 0.1%. The exception is E = 0, where the lead broadening shows. T is off by up to 0.0014 there and the LDOS of an edge state by up to 16%.
 
 Two more groups compare the fast solver with brute force. One inverts the whole device Hamiltonian as a dense matrix and checks T and the LDOS against the recursive sweep with disorder, gates, vacancies, fields and second-neighbour hopping switched on. The other checks the interface-only sweep the app uses against the dense sweep it replaced, on 360 random devices. Current is conserved through every plane, and the channel densities add up to the left-injected LDOS.
 
@@ -130,7 +136,7 @@ pnpm check && pnpm test
 pnpm smoke http://localhost:5173/   # headless browser test, with pnpm dev running
 ```
 
-The smoke test loads the page and goes through every feature, from the tour and the energy keys to pinning, exports, cutting atoms, disorder averaging and the embed mode. CI runs all of this on every push and once a day.
+The web unit tests run the built solver on the settings the app sends and hold the notes of the worked examples to its numbers. The smoke test loads the page and goes through every feature, from the introduction and the energy keys to pinning, exports, cutting atoms, disorder averaging and the embed mode. CI runs all of this on every push and once a day.
 
 ## Python bindings
 

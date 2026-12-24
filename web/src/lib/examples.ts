@@ -45,7 +45,7 @@ export const EXAMPLES: Example[] = [
   {
     id: 'vacancy',
     title: 'A single vacancy',
-    note: 'Removing one carbon atom binds a state around the hole near zero energy. It shows as a dark patch, and T falls to 0 at E = 0. The row matters. Cut one from row 3, 6, 9, 12 or 15 instead and T stays at 1, because the wave is zero there.',
+    note: 'Removing one carbon atom binds a state around the hole near zero energy. It shows as a dark patch, and T falls to 0 at E = 0. The row matters. Cut one from row 3, 6, 9, 12 or 15 instead and nothing binds and T stays at 1, because the wave is zero there.',
     kind: 'armchair',
     params: { width: 17, length: 30, gate: 0, removed: [15 * 34 + 8] },
     energy: 0.05,

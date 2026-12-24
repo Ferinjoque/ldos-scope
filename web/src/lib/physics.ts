@@ -98,7 +98,21 @@ export function fano(channels: ArrayLike<number>): number {
     a += channels[i] * (1 - channels[i]);
     b += channels[i];
   }
-  return b > 1e-9 ? a / b : NaN;
+  return b > 0 ? a / b : NaN;
+}
+
+/** Whether the lead has a band at energy e. `bands` is nk rows of energies, as drawn. */
+export function leadOpen(bands: ArrayLike<number>, nk: number, e: number): boolean {
+  const nb = bands.length / nk;
+  for (let b = 0; b < nb; b++) {
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < nk; k++) {
+      lo = Math.min(lo, bands[k * nb + b]);
+      hi = Math.max(hi, bands[k * nb + b]);
+    }
+    if (lo <= e && e <= hi) return true;
+  }
+  return false;
 }
 
 /** Running mean, spread and mean of ln T over disorder samples, per energy. */
@@ -119,7 +133,8 @@ export class Ensemble {
     this.n[i] += 1;
     this.sum[i] += t;
     this.sq[i] += t * t;
-    this.log[i] += Math.log(Math.max(t, 1e-300));
+    // A sample that blocks completely has no ln T, and so no localisation length.
+    this.log[i] += t > 0 ? Math.log(t) : NaN;
   }
 
   mean(i: number): number {

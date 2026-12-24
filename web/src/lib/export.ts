@@ -12,7 +12,8 @@ export function download(data: Blob | string, name: string) {
   if (typeof data !== 'string') setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const num = (v: number, d = 6) => (Number.isFinite(v) ? v.toFixed(d) : '');
+/** Small values keep their digits: a tunnelling T of 1e-13 is not 0.000000. */
+const num = (v: number, d = 6) => (!Number.isFinite(v) ? '' : v === 0 || Math.abs(v) >= 0.01 ? v.toFixed(d) : v.toExponential(5));
 
 export interface Column {
   name: string;

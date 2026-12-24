@@ -94,12 +94,24 @@
     padding: 0 var(--space-sm);
     font-size: 12px;
   }
+  @media (max-width: 23rem) {
+    button {
+      padding: 0;
+      font-size: 12px;
+    }
+    .small button {
+      min-width: 32px;
+      padding: 0 var(--space-2xs);
+    }
+  }
   @media (pointer: coarse) {
+    button,
     .small button {
       min-height: 40px;
     }
   }
   .small {
+    min-width: 0;
     background: var(--color-cotton);
     box-shadow: var(--edge-stock), var(--cast-stock);
   }

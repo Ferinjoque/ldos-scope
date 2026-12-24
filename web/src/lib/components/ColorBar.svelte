@@ -1,5 +1,6 @@
 <script lang="ts">
   import { cssGradient } from '../colormap';
+  import { figure, scaleDigits } from '../figure';
 
   interface Props {
     max: number;
@@ -10,7 +11,7 @@
 
   let { max, name = 'LDOS, states/eV', over = false }: Props = $props();
   const gradient = cssGradient();
-  const fmt = (v: number) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2));
+  const fmt = (v: number) => figure(v, scaleDigits(max));
 </script>
 
 <div class="bar" role="img" aria-label={`Colour scale for ${name}, 0 to ${fmt(max)}${over ? ' and above' : ''}, paper to coral to ink`}>
@@ -31,7 +32,11 @@
     column-gap: var(--space-sm);
     row-gap: 2px;
     align-items: center;
-    width: min(100%, 300px);
+    width: min(100%, 320px);
+    padding: 6px var(--space-sm);
+    border-radius: var(--radius-input);
+    background: var(--color-cotton);
+    box-shadow: var(--edge-stock), var(--cast-stock);
   }
   .name {
     grid-row: 1 / span 2;

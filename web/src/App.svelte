@@ -16,7 +16,8 @@
     type Kind, type Measure, type Params,
   } from './lib/device';
   import { colourScale } from './lib/colormap';
-  import { conductance, current as currentAt, smeared, fano, localisation, Ensemble, resample } from './lib/physics';
+  import { conductance, current as currentAt, smeared, fano, leadOpen, localisation, Ensemble, resample } from './lib/physics';
+  import { figure } from './lib/figure';
   import { EXAMPLES, exampleState, type Example, type View } from './lib/examples';
   import { atomsCsv, curvesCsv, download, fileStem, standaloneSvg, svgToPng } from './lib/export';
   import { importXyz } from './lib/xyz';
@@ -78,7 +79,6 @@
   let importing = $state(false);
   let importNote = $state('');
   let copied = $state(false);
-  let cardHeight = $state(0);
   let topHeight = $state(0);
 
   let ldos: (Float32Array | null)[] = [];
@@ -183,7 +183,7 @@
     return channelsAt[index] ?? null;
   });
   const openChannels = $derived(chHere ? Array.from(chHere).filter((t) => t > 0.005) : []);
-  const fanoHere = $derived(chHere ? fano(chHere) : NaN);
+  const fanoHere = $derived(chHere && curve[index] > 0 ? fano(chHere) : NaN);
   const deviceLength = $derived.by(() => {
     if (!geometry) return 0;
     let lo = Infinity, hi = -Infinity;
@@ -227,6 +227,11 @@
     solved = 0;
   }
 
+  /** The lead broadening leaves a trace of T where the lead has no states to send. */
+  function transmitted(i: number, t: number): number {
+    return t < 1e-6 && geometry && !leadOpen(geometry.bands, geometry.nk, energies[i]) ? 0 : t;
+  }
+
   function apply() {
     flush = 0;
     if (!pending.length) return;
@@ -244,11 +249,12 @@
     const t = transmission.slice();
     const d = dos.slice();
     for (const p of pending) {
-      t[p.index] = p.transmission;
+      const sent = transmitted(p.index, p.transmission);
+      t[p.index] = sent;
       d[p.index] = p.dos;
       ldos[p.index] = p.ldos;
       channelsAt[p.index] = p.channels;
-      ensemble?.add(p.index, p.transmission);
+      ensemble?.add(p.index, sent);
     }
     solved += pending.length;
     pending = [];
@@ -302,7 +308,7 @@
       },
       sample: (_k, i, t) => {
         if (id !== run || !ensemble) return;
-        ensemble.add(i, t);
+        ensemble.add(i, transmitted(i, t));
         sampleFrame ||= requestAnimationFrame(() => {
           sampleFrame = 0;
           ensembleVersion += 1;
@@ -321,7 +327,10 @@
   function update(patch: Partial<Params>) {
     const next = clamp({ ...params, ...patch });
     // Atom indices follow the shape, so hand-removed atoms go when it changes.
-    if (!sameShape(next, params) && !('removed' in patch)) next.removed = [];
+    if (!sameShape(next, params)) {
+      importNote = '';
+      if (!('removed' in patch)) next.removed = [];
+    }
     params = next;
   }
 
@@ -356,6 +365,7 @@
     if (kind === params.kind) return;
     example = null;
     editing = false;
+    importNote = '';
     params = defaults(kind);
   }
 
@@ -461,7 +471,14 @@
   }
 
   async function copyLink() {
-    await navigator.clipboard.writeText(location.origin + location.pathname + '?' + query());
+    const link = location.origin + location.pathname + '?' + query();
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      // Blocked in some embeds and older browsers.
+      prompt('Copy this link', link);
+      return;
+    }
     copied = true;
     setTimeout(() => (copied = false), 1600);
   }
@@ -664,7 +681,9 @@
   onMount(() => () => pool?.dispose());
 
   const fmt = (v: number, d: number) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
-  const drawnAt = (atom: number, axis: number) => (geometry!.positions[3 * atom + axis] * lengthScale).toFixed(1);
+  // Enough decimals to tell neighbours apart in the file's own unit.
+  const posDigits = $derived(result ? Math.min(6, Math.max(1, 1 - Math.floor(Math.log10(lengthScale * 1.42) + 1e-6))) : 1);
+  const drawnAt = (atom: number, axis: number) => (geometry!.positions[3 * atom + axis] * lengthScale).toFixed(posDigits).replace(/^-(0\.?0*)$/, '$1').replace('-', '−');
   const kinds = (Object.keys(PRESETS) as Kind[]).map((k) => ({ value: k, label: PRESETS[k].label }));
   const views = $derived([
     { value: 'ldos' as const, label: 'LDOS' },
@@ -685,9 +704,15 @@
   let touring = $state(false);
   let about: HTMLDialogElement | undefined = $state();
   function fromMenu(id: string) {
-    if (id === 'intro') {
+    // Both talk about the settings, which a result or an example covers.
+    if (id === 'intro' || id === 'tour') {
       if (result) closeResult();
+      example = null;
+    }
+    if (id === 'intro') {
+      view = 'ldos';
       introducing = true;
+      scrollTo({ top: 0 });
       return;
     }
     if (id !== 'about') endIntro();
@@ -697,15 +722,28 @@
     else if (KWANT.some((k) => k.id === id)) openFrom(id);
     else openExample(id);
   }
-  const tourSteps: Step[] = [
-    { target: '.plots', title: 'Pick an energy', body: 'Drag the red line or use the arrow keys. The bands of the contacts are on the left. T(E) on the right steps up each time the line crosses into a new band.', keys: ['↑', '↓'] },
-    { target: '.stage .tools', title: 'Change what you see', body: 'Switch from density to the current or a single channel. The scissors cut atoms out. Drag the device to move it and scroll to zoom.' },
-    { target: '.controls', title: 'Change the device', body: 'Resize it, add a gate, disorder or a magnetic field, and the whole curve is solved again in under a second.' },
+  const touch = new MediaQuery('pointer: coarse');
+  const tourSteps: Step[] = $derived([
+    { target: '.plots', title: 'Pick an energy', body: `Drag the red line${touch.current ? '' : ' or use the arrow keys'}. The bands of the contacts are on the left. T(E) on the right steps up each time the line crosses into a new band.`, keys: touch.current ? undefined : ['↑', '↓'] },
+    { target: '.stage .tools', title: 'Change what you see', body: `Switch from density to the current or a single channel. The scissors cut atoms out. ${touch.current ? 'Tap an atom to read it. Two fingers move and zoom the device.' : 'Drag the device to move it and scroll to zoom.'}` },
+    { target: '.controls .head', title: 'Change the device', body: 'Resize it, add a gate, disorder or a magnetic field, and the whole curve is solved again in under a second.' },
     { target: '.main-menu', title: 'Go further', body: 'Six worked examples, two devices solved with Kwant, and a way to open your own results.' },
-  ];
+  ]);
 
-  // First visit only, never in an embed or on a link to a result.
-  let introducing = $state(!embed && !linked && !welcomed());
+  // First visit only, never in an embed or on a link to a result or another view.
+  let introducing = $state(!embed && !linked && !initial.query.has('v') && !welcomed());
+  /** Width of the device in nanometres, for the introduction. */
+  const deviceWidth = $derived.by(() => {
+    if (!geometry) return 0;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 1; i < geometry.positions.length; i += 3) {
+      lo = Math.min(lo, geometry.positions[i]);
+      hi = Math.max(hi, geometry.positions[i]);
+    }
+    return (hi - lo) / 10;
+  });
+  /** The lower panel holds a text about the device in place of its settings. */
+  const reading = $derived(introducing || !!example || !!result);
   function welcomed(): boolean {
     try {
       return !!localStorage.getItem('ldos-scope-welcomed');
@@ -830,7 +868,7 @@
     <p class="visually-hidden" aria-live="polite">
       {#if failure}The solver stopped.{:else if result}Opened {result.title}.{:else if seconds !== null}Solved {total} energies.{/if}
     </p>
-    {@render status('status wide')}
+    {@render status('status')}
     {#if embed}
       <a class="btn link" href={`${location.pathname}?${query().replace(/&?embed=1/, '')}`} target="_blank" rel="noopener">Open full view</a>
     {:else}
@@ -839,7 +877,6 @@
       </div>
     {/if}
   </div>
-  {@render status('status narrow')}
   <span
     class="progress"
     style:transform={`scaleX(${seconds !== null || failure ? 0 : solved / total})`}
@@ -859,8 +896,9 @@
         current={view === 'current' && detail ? detail.current : null}
         {editing}
         label={viewLabel}
-        reserve={example && narrow.current ? cardHeight + 24 : 0}
+        scrolls={narrow.current && !embed}
         reserveTop={topHeight}
+        reserveBottom={view === 'channel' && openChannels.length > 1 ? 44 : 0}
         onhover={(a) => (hovered = a)}
         onpick={toggleAtom}
       />
@@ -931,33 +969,30 @@
       </div>
     {:else if inGap}
       <p class="notice quiet">No states at {fmt(energies[shownIndex], 2)} {unit}{result ? '' : ', inside a band gap'}.</p>
-    {:else if view === 'channel' && chHere && openChannels.length === 0}
+    {:else if view === 'channel' && chHere && openChannels.length === 0 && !(curve[index] > 0)}
       <p class="notice quiet">No open channels at {fmt(eHere, 2)} eV.</p>
     {/if}
 
     {#if editing}
-      <p class="overlay edit-hint" role="status">Click an atom to remove it, or a ring to put it back. <kbd>Esc</kbd> to stop.</p>
+      <p class="overlay edit-hint" role="status">
+        {#if touch.current}Tap an atom to remove it, or a ring to put it back. Tap the scissors to stop.
+        {:else}Click an atom to remove it, or a ring to put it back. <kbd>Esc</kbd> to stop.{/if}
+      </p>
     {/if}
 
-    {#if example && narrow.current}
-      <aside class="overlay example" aria-label={example.title} aria-live="polite" bind:clientHeight={cardHeight}>
-        <h2>{example.title}</h2>
-        <p>{example.note}</p>
-        <button class="btn" type="button" onclick={() => (example = null)}>Got it</button>
-      </aside>
-    {:else if geometry && values && readAtom !== null}
+    {#if geometry && values && readAtom !== null}
       <dl class="overlay readout" aria-label={hovered === null ? `Peak ${thing}` : `The ${thing} under the pointer`} aria-live="off">
         <div><dt>{hovered === null ? `Peak ${thing}` : result ? 'Site' : 'Atom'}</dt><dd>{readAtom}</dd></div>
-        <div>
+        <div class="place">
           <dt>Position</dt>
           <dd>{drawnAt(readAtom, 0)}, {drawnAt(readAtom, 1)}{flat ? '' : `, ${drawnAt(readAtom, 2)}`} {lengthUnit}</dd>
         </div>
-        <div><dt>{view === 'channel' ? '|ψ|²' : 'LDOS'}</dt><dd>{values[readAtom].toFixed(3)}{view === 'channel' ? '' : ` /${unit}`}</dd></div>
+        <div class="density"><dt>{view === 'channel' ? '|ψ|²' : 'LDOS'}</dt><dd>{figure(values[readAtom], 3)}{view === 'channel' ? '' : ` /${unit}`}</dd></div>
         {#if !result || result.hasOnsite}
-          <div><dt>Onsite</dt><dd>{fmt(geometry.onsite[readAtom], 2)} {unit}</dd></div>
+          <div class="onsite"><dt>Onsite</dt><dd>{fmt(geometry.onsite[readAtom], 2)} {unit}</dd></div>
         {/if}
         {#if view === 'ldos' && shownIndex !== index}
-          <div><dt>Shown at</dt><dd>{fmt(energies[shownIndex], 2)} eV</dd></div>
+          <div><dt>Shown at</dt><dd>{fmt(energies[shownIndex], 2)} {unit}</dd></div>
         {/if}
       </dl>
     {/if}
@@ -1012,26 +1047,27 @@
       energyUnit={unit}
       curveLabel={result?.curveLabel}
       curveSymbol={result?.curveSymbol}
+      free={!!result}
       axisLabel={result ? `${result.curveSymbol}(E)${result.curveUnit ? `, ${result.curveUnit}` : ''}` : undefined}
       onselect={select}
     />
 
     <dl class="measure">
       {#if result}
-        <div><dt>{result.curveLabel}</dt><dd>{curve[index].toFixed(3)}{#if result.curveUnit}{' '}<span class="unit">{result.curveUnit}</span>{/if}</dd></div>
+        <div><dt>{result.curveLabel}</dt><dd>{figure(curve[index], 3)}{#if result.curveUnit}{' '}<span class="unit">{result.curveUnit}</span>{/if}</dd></div>
       {:else}
       <div>
         <dt>{measure.temperature > 0 ? `G at ${measure.temperature} K` : 'G'}</dt>
-        <dd>{Number.isNaN(gHere) ? '–' : gHere.toFixed(3)} <span class="unit">2e²/h</span></dd>
+        <dd>{Number.isNaN(gHere) ? '–' : figure(gHere, 3)} <span class="unit">2e²/h</span></dd>
       </div>
       {/if}
       {#if measure.bias > 0}
-        <div><dt>I at {measure.bias.toFixed(2)} V</dt><dd>{Number.isNaN(iHere) ? '–' : iHere.toFixed(2)} <span class="unit">µA</span></dd></div>
+        <div><dt>I at {measure.bias.toFixed(2)} V</dt><dd>{Number.isNaN(iHere) ? '–' : figure(iHere, 2)} <span class="unit">µA</span></dd></div>
       {/if}
       {#if !result || result.channels}
       <div>
         <dt>Channels</dt>
-        <dd>{openChannels.length ? openChannels.slice(0, 4).map((t) => t.toFixed(2)).join(', ') + (openChannels.length > 4 ? ', …' : '') : chHere ? 'none' : '–'}</dd>
+        <dd>{openChannels.length ? openChannels.slice(0, 4).map((t) => t.toFixed(2)).join(', ') + (openChannels.length > 4 ? ', …' : '') : chHere ? (curve[index] > 0 && chHere.length ? figure(chHere[0], 2) : 'none') : '–'}</dd>
       </div>
       <div><dt>Fano</dt><dd>{Number.isNaN(fanoHere) ? '–' : fanoHere.toFixed(2)}</dd></div>
       {/if}
@@ -1042,9 +1078,11 @@
   </section>
 
   {#if !embed}
-    <section class="controls enter" class:introducing aria-label={introducing ? 'Introduction' : result ? 'About this result' : 'Device settings'}>
+    <section class="controls enter" class:reading aria-label={introducing ? 'Introduction' : result ? 'About this result' : 'Device settings'}>
       {#if introducing}
         <Intro
+          wire={params.kind === 'wire' ? `${params.width} by ${params.height}` : ''}
+          width={deviceWidth}
           atoms={geometry?.atoms ?? 0}
           energies={total}
           ontour={() => {
@@ -1057,11 +1095,11 @@
           }}
           onclose={endIntro}
         />
-      {:else if example && !narrow.current}
+      {:else if example}
         <div class="result example-note" aria-live="polite">
-          <p class="facts">Example {exampleAt + 1} of {EXAMPLES.length}</p>
           <h2>{example.title}</h2>
           <p>{example.note}</p>
+          <p class="facts">Example {exampleAt + 1} of {EXAMPLES.length}</p>
           <div class="acts">
             <button class="btn" type="button" onclick={() => (example = null)}>Change the settings</button>
             {#if nextExample}
@@ -1111,7 +1149,7 @@
       results are checked against <a href="https://kwant-project.org" target="_blank" rel="noopener">Kwant</a>.
     </p>
     <p>
-      Everything runs in this tab. Nothing is sent to a server.
+      Everything runs in this tab. Your devices and files are never uploaded.
     </p>
     <p class="credit">By Fernando Injoque. Open source under the <a href="https://github.com/Ferinjoque/ldos-scope" target="_blank" rel="noopener">MIT License</a>.</p>
     <form method="dialog"><button class="btn">Close</button></form>
@@ -1183,9 +1221,6 @@
   .status b {
     font-weight: 400;
     color: var(--color-ink-2);
-  }
-  .status.narrow {
-    display: none;
   }
   .status .error {
     color: var(--color-error);
@@ -1267,12 +1302,13 @@
     grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
     grid-template-rows: minmax(0, 1fr) auto;
     gap: var(--space-md);
-    height: calc(100dvh - 61px);
+    height: calc(100dvh - 65px);
     min-height: 600px;
     padding: var(--space-md) var(--space-lg) var(--space-lg);
   }
   .stage {
     position: relative;
+    container-type: inline-size;
     min-height: 0;
     overflow: hidden;
     border-radius: 10px;
@@ -1519,39 +1555,6 @@
     font-weight: 600;
     pointer-events: none;
   }
-  .example {
-    left: var(--space-md);
-    bottom: var(--space-md);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: var(--space-2xs) var(--space-md);
-    max-width: min(640px, calc(100% - 32px));
-    padding: var(--space-sm) var(--space-md);
-    border-radius: var(--radius-card);
-    background: var(--color-cotton);
-    box-shadow: var(--edge-stock), var(--cast-stock-lift);
-    animation: rise var(--dur-short) var(--ease-out) both;
-  }
-  .example h2,
-  .example p {
-    grid-column: 1;
-  }
-  .example h2 {
-    text-wrap: balance;
-    font-size: 15px;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-  .example p {
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--color-ink-2);
-  }
-  .example .btn {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
 
   .plot-tools {
     display: flex;
@@ -1604,50 +1607,78 @@
     color: var(--color-muted);
   }
 
-  /* Embedded: the stage and the plot only, for a course page or a slide. */
-  .work.embed {
-    grid-template-rows: minmax(0, 1fr);
-    height: calc(100dvh - 49px);
-    min-height: 420px;
-  }
-  .bar.embed {
-    min-height: 48px;
-  }
-
-  @media (max-width: 26rem) {
-    .about-panel {
-      position: fixed;
-      top: 64px;
-      left: var(--space-md);
-      right: var(--space-md);
-      width: auto;
-    }
-  }
-  @media (max-width: 40rem) {
+  @container (max-width: 30rem) {
     .overlay.top {
+      top: var(--space-xs);
+      left: var(--space-xs);
+      right: var(--space-xs);
       flex-direction: column-reverse;
       align-items: stretch;
-      gap: var(--space-xs);
+      gap: var(--space-2xs);
     }
-    .tools {
-      justify-content: space-between;
+    /* An opened result has two switches, so the reset button moves down to
+       the row of the colour bar. */
+    .tools:has(> :global(.groove ~ .groove)) .icon {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+    }
+    .overlay.top:has(:global(.groove ~ .groove)) > :global(.bar) {
+      width: min(100% - 52px, 320px);
     }
     .legend-line {
       align-self: flex-start;
     }
     .readout {
-      display: grid;
-      grid-template-columns: auto auto;
+      left: var(--space-xs);
+      right: var(--space-xs);
+      bottom: var(--space-xs);
       max-width: none;
-      right: var(--space-md);
     }
-    .readout div + div {
-      border-left: 0;
+    .readout div {
+      padding: 0 6px;
     }
+    .readout .place dt,
+    .readout .onsite,
     .size {
       display: none;
     }
+    .channel-pick {
+      top: auto;
+      right: var(--space-xs);
+      bottom: 48px;
+    }
+    .edit-hint {
+      top: auto;
+      bottom: var(--space-xs);
+      width: calc(100% - 16px);
+      border-radius: var(--radius-card);
+      text-align: center;
+      white-space: normal;
+    }
   }
+  @container (max-width: 21.25rem) {
+    .readout .density dt {
+      display: none;
+    }
+  }
+  @container (max-width: 19rem) {
+    .readout .place {
+      display: none;
+    }
+    .readout .density dt {
+      display: block;
+    }
+  }
+  @media (pointer: coarse) {
+    .icon {
+      width: 44px;
+      height: 44px;
+    }
+  }
+
+  /* One column. The device stays in view while the plot and the settings
+     scroll past under it, so every change shows on the atoms. */
   @media (max-width: 60rem) {
     .bar {
       grid-template-columns: minmax(0, 1fr) auto;
@@ -1658,45 +1689,114 @@
       grid-row: 2;
       width: 100%;
     }
-    .status.wide {
-      display: none;
-    }
-    .status.narrow {
-      display: block;
-      grid-column: 1 / -1;
-      grid-row: 3;
-    }
-    .status.narrow[data-state='done'] {
-      display: none;
-    }
-    .work {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: 56dvh 540px auto;
+    .work:not(.embed) {
+      display: flex;
+      flex-direction: column;
       height: auto;
       min-height: 0;
-      padding: var(--space-sm) var(--space-md) var(--space-lg);
+      gap: var(--space-sm);
+      padding: var(--space-xs) var(--space-md) var(--space-lg);
     }
-    /* An animated ancestor would pin the intro sheet to this panel. */
-    .controls.introducing {
-      padding: 0;
-      box-shadow: none;
-      animation: none;
+    .work:not(.embed) .stage {
+      position: sticky;
+      top: var(--space-xs);
+      z-index: var(--z-raised);
+      flex: none;
+      height: max(270px, 41svh);
+      box-shadow: inset 0 0 0 1px var(--color-rule), 0 0 0 var(--space-xs) var(--color-paper);
     }
-    .plots {
-      grid-row: 2;
-      grid-column: 1;
+    .work:not(.embed) .plots {
+      order: 2;
+      height: clamp(350px, calc(59svh - 28px), 560px);
+      padding-top: var(--space-sm);
+    }
+    .controls {
+      order: 3;
+      padding-inline: var(--space-md);
+    }
+    /* A text about the device comes before its plot. */
+    .controls.reading {
+      order: 1;
+      padding-block: var(--space-md);
+    }
+    .result,
+    .example-note {
+      min-height: 0;
+      padding-top: 0;
     }
     .measure {
       padding-left: var(--space-sm);
     }
-    .channel-pick {
-      top: auto;
-      bottom: 120px;
+  }
+  /* A phone on its side: the device on the left, the rest scrolls on the right. */
+  @media (max-width: 60rem) and (max-height: 31rem) and (orientation: landscape) {
+    .bar {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      padding-block: var(--space-2xs);
+      min-height: 0;
     }
-    .edit-hint {
-      white-space: normal;
-      width: calc(100% - 32px);
-      text-align: center;
+    .bar :global(.groove) {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .work:not(.embed) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-rows: none;
+      align-items: start;
+    }
+    .work:not(.embed) .stage {
+      grid-column: 1;
+      grid-row: 1 / span 3;
+      height: calc(100svh - 16px);
+      min-height: 240px;
+    }
+    .work:not(.embed) .plots {
+      grid-column: 2;
+      grid-row: 2;
+      height: max(350px, calc(100svh - 16px));
+    }
+    .controls {
+      grid-column: 2;
+      grid-row: 3;
+    }
+    .controls.reading {
+      grid-row: 1;
+    }
+  }
+
+  /* Embedded: the stage and the plot only, for a course page or a slide. */
+  .work.embed {
+    grid-template-rows: minmax(0, 1fr);
+    height: calc(100dvh - 57px);
+    min-height: 360px;
+  }
+  .bar.embed {
+    min-height: 56px;
+  }
+  @media (max-width: 60rem) {
+    .bar.embed {
+      padding-block: var(--space-xs);
+    }
+    .work.embed {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: var(--space-sm);
+      padding: var(--space-sm);
+    }
+    .work.embed .plots {
+      grid-row: 1;
+    }
+  }
+  @media (max-width: 36rem) {
+    .work.embed {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(240px, 5fr) minmax(376px, 6fr);
+      height: auto;
+      min-height: calc(100dvh - 57px);
+    }
+    .work.embed .plots {
+      grid-row: 2;
+      grid-column: 1;
     }
   }
 </style>

@@ -76,7 +76,7 @@
         digits={2}
         range={NNN}
         value={params.nnn}
-        hint="Breaks electron-hole symmetry."
+        hint={ribbon ? 'Breaks electron-hole symmetry. About −0.1 eV in graphene.' : 'Breaks electron-hole symmetry.'}
         onlive={(v) => preview({ nnn: v })}
         oncommit={(v) => update({ nnn: v })}
       />

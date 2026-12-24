@@ -2,6 +2,10 @@
   import { cssGradient } from '../colormap';
 
   interface Props {
+    /** Cross-section of a nanowire, such as '5 by 5'. Empty for a ribbon. */
+    wire: string;
+    /** Width of the device in nanometres. */
+    width: number;
     atoms: number;
     energies: number;
     ontour: () => void;
@@ -9,7 +13,7 @@
     onclose: () => void;
   }
 
-  let { atoms, energies, ontour, onresult, onclose }: Props = $props();
+  let { wire, width, atoms, energies, ontour, onresult, onclose }: Props = $props();
   const gradient = cssGradient();
 </script>
 
@@ -17,7 +21,7 @@
   <div class="pitch">
     <h2 id="intro-title">See where the electrons are</h2>
     <p>
-      This is a strip of graphene 3 nanometres wide with a contact at each end.
+      This is {wire ? `a nanowire ${wire} atoms across` : `a strip of graphene ${width >= 1.95 || !width ? Math.round(width || 3) : width.toFixed(1)} nanometres wide`} with a contact at each end.
       Your browser just solved its quantum mechanics for {atoms ? atoms.toLocaleString('en') : 'about a thousand'} atoms at {energies} energies.
     </p>
     <div class="acts">
@@ -132,18 +136,9 @@
     background: var(--color-accent-2);
   }
   @media (max-width: 60rem) {
-    /* The settings sit at the bottom of a long page here, so the intro comes
-       up as a sheet and leaves the device above it in view. */
     .intro {
-      position: fixed;
-      inset: auto var(--space-sm) var(--space-sm);
-      z-index: var(--z-sticky);
       grid-template-columns: minmax(0, 1fr);
       min-height: 0;
-      padding: var(--space-md);
-      border-radius: var(--radius-card);
-      background: var(--color-cotton);
-      box-shadow: var(--edge-stock), var(--cast-stock-lift);
     }
     .key {
       display: none;
@@ -157,8 +152,11 @@
     .acts {
       margin-top: var(--space-md);
     }
+  }
+  @media (pointer: coarse) {
     .plain {
-      padding: 0 var(--space-xs);
+      min-height: 44px;
+      font-size: 14px;
     }
   }
   @media (prefers-reduced-motion: reduce) {

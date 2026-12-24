@@ -36,6 +36,13 @@ body {
   transform: none;
   cursor: not-allowed;
 }
+@media (pointer: coarse) {
+  .btn {
+    min-height: 44px;
+    padding: 0 var(--space-md);
+    font-size: 14px;
+  }
+}
 .btn.primary {
   background: var(--color-ink);
   color: var(--color-paper);

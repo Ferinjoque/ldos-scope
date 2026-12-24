@@ -165,6 +165,9 @@
     display: grid;
     min-width: 220px;
     max-width: min(320px, calc(100vw - 32px));
+    max-height: calc(100svh - 96px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: var(--space-2xs);
     border-radius: 10px;
     background: var(--color-cotton);
@@ -202,6 +205,18 @@
   }
   [role='menuitem']:focus-visible {
     box-shadow: inset 0 0 0 2px var(--color-focus);
+  }
+  @media (pointer: coarse) {
+    .trigger,
+    [role='menuitem'] {
+      min-height: 44px;
+      align-content: center;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .panel {
+      animation: none;
+    }
   }
   .group {
     padding: var(--space-sm) var(--space-sm) var(--space-2xs);

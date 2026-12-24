@@ -28,13 +28,15 @@
     /** A click on an atom, or on the ring of a removed one, in editing mode. */
     onpick?: (atom: number) => void;
     label?: string;
-    /** Pixels kept clear at the bottom for a card over the view. */
-    reserve?: number;
+    /** The page scrolls under this view, so one finger moving up or down is left to it. */
+    scrolls?: boolean;
     /** Pixels kept clear at the top for the overlay controls. */
     reserveTop?: number;
+    /** Extra room for a control above the readout, used on narrow stages. */
+    reserveBottom?: number;
   }
 
-  let { geometry, values, scaleMax, flat, current: flow = null, editing = false, onhover, onpick, label = '', reserve = 0, reserveTop = 0 }: Props = $props();
+  let { geometry, values, scaleMax, flat, current: flow = null, editing = false, onhover, onpick, label = '', scrolls = false, reserveTop = 0, reserveBottom = 0 }: Props = $props();
   let arrows: InstancedMesh | null = null;
   let holeAtoms: number[] = [];
 
@@ -49,7 +51,7 @@
   let holes: InstancedMesh | null = null;
   let marker: Mesh;
   let hovered: number | null = null;
-  let view = { cx: 0, cy: 0, cz: 0, span: 10, sy: 2 };
+  let view = { cx: 0, cy: 0, cz: 0, span: 10, sy: 2, half: [5, 1, 1] };
   let fitKey = '';
   let builtFlat: boolean | null = null;
 
@@ -210,10 +212,13 @@
 
     const size = bbox.getSize(new Vector3());
     const c = bbox.getCenter(new Vector3());
-    view = { cx: c.x, cy: c.y, cz: c.z, span: Math.max(size.x, size.y, size.z) + 2 * radius, sy: size.y + 2 * radius };
+    view = { cx: c.x, cy: c.y, cz: c.z, span: Math.max(size.x, size.y, size.z) + 2 * radius, sy: size.y + 2 * radius, half: [size.x / 2 + radius, size.y / 2 + radius, size.z / 2 + radius] };
     marker.userData.radius = radius;
     marker.visible = false;
-    hovered = null;
+    if (hovered !== null) {
+      hovered = null;
+      untrack(() => onhover(null));
+    }
 
     // A new device kind starts fresh and fades in. The same kind at a new
     // size eases the camera to the new fit; the same size keeps the user's view.
@@ -231,6 +236,9 @@
     paint();
   }
 
+  /** Pixels a 3D device leaves to the controls above and the readout below. */
+  const solidPad = (h: number) => ({ top: Math.min(h / 3, reserveTop + 24), bottom: 56 + (host.clientWidth <= 480 ? reserveBottom : 0) });
+
   /** Frustum and position for the current view, as one flat array. */
   function fitParams(): number[] {
     const w = host.clientWidth || 1, h = host.clientHeight || 1;
@@ -238,25 +246,31 @@
       // In a portrait frame the ribbon turns to run top to bottom. The fit
       // keeps it inside the box left by the colour bar and the readout.
       const portrait = w / h < 0.9;
-      const pad = { top: Math.max(64, reserveTop + 20), bottom: Math.max(portrait ? 96 : 72, reserve), side: 20 };
+      const pad = { top: Math.max(64, reserveTop + 20), bottom: portrait ? 96 : h < 340 ? 52 : 72, side: 20 };
       const boxW = Math.max(1, w - 2 * pad.side);
       const boxH = Math.max(1, h - pad.top - pad.bottom);
       const [cw, ch] = portrait ? [view.sy, view.span] : [view.span, view.sy];
       const s = Math.max(cw / boxW, ch / boxH);
-      const off = (s * (pad.bottom - pad.top)) / 2;
+      const off = (s * (pad.top - pad.bottom)) / 2;
       return [-(s * w) / 2, (s * w) / 2, (s * h) / 2 + off, -(s * h) / 2 + off, view.cx, view.cy, 100, portrait ? 1 : 0, 1];
     }
     // A wire is long and thin: look at it from the front and a little above,
-    // so its length runs across the stage, and fit that length to the width
-    // with a small margin. The cross-section still has to fit the height.
-    const aspect = w / h;
+    // so its length runs across the stage, from the distance at which every
+    // corner of its box is inside the frame and clear of the controls.
     const tan = Math.tan((16 * Math.PI) / 180);
-    const across = (view.span * 0.54) / (tan * aspect);
-    const tall = (view.sy * 1.6) / tan;
-    const d = Math.max(across, tall);
-    const dir = [-0.12, -0.86, 0.5];
-    const n = Math.hypot(...dir);
-    return [0, 0, 0, 0, view.cx + (d * dir[0]) / n, view.cy + (d * dir[1]) / n, view.cz + (d * dir[2]) / n, 0, 1];
+    const pad = solidPad(h);
+    const tanX = ((tan * w) / h) * Math.max(0.3, 1 - 40 / w);
+    const tanY = tan * Math.max(0.3, 1 - (pad.top + pad.bottom) / h);
+    const away = new Vector3(-0.12, -0.86, 0.5).normalize();
+    const right = new Vector3(0, 0, 1).cross(away).normalize();
+    const over = new Vector3().crossVectors(away, right);
+    const corner = new Vector3();
+    let d = 0;
+    for (let c = 0; c < 8; c++) {
+      corner.set(c & 1 ? view.half[0] : -view.half[0], c & 2 ? view.half[1] : -view.half[1], c & 4 ? view.half[2] : -view.half[2]);
+      d = Math.max(d, corner.dot(away) + Math.max(Math.abs(corner.dot(right)) / tanX, Math.abs(corner.dot(over)) / tanY));
+    }
+    return [0, 0, 0, 0, view.cx + d * away.x, view.cy + d * away.y, view.cz + d * away.z, 0, 1];
   }
 
   function apply(f: number[]) {
@@ -268,7 +282,11 @@
       camera.bottom = f[3];
       camera.up.set(f[7] > 0.5 ? -1 : 0, f[7] > 0.5 ? 0 : 1, 0);
     } else {
-      camera.aspect = (host.clientWidth || 1) / (host.clientHeight || 1);
+      const w = host.clientWidth || 1, h = host.clientHeight || 1;
+      const pad = solidPad(h);
+      camera.aspect = w / h;
+      // Centres the device in the part of the frame the overlays leave free.
+      camera.setViewOffset(w, h, 0, (pad.bottom - pad.top) / 2, w, h);
     }
     camera.zoom = f[8];
     camera.position.set(f[4], f[5], f[6]);
@@ -325,6 +343,7 @@
       controls.touches.ONE = TOUCH.PAN;
     }
     controls.addEventListener('change', requestRender);
+    renderer.domElement.style.touchAction = scrolls ? 'pan-y' : 'none';
     cam = null;
     apply(fitParams());
     controls.update();
@@ -414,6 +433,11 @@
 
   let downAt: { x: number; y: number } | null = null;
 
+  $effect(() => {
+    const action = scrolls ? 'pan-y' : 'none';
+    if (renderer) renderer.domElement.style.touchAction = action;
+  });
+
   /** The atom under the pointer; removed atoms are picked by their ring so they can be put back. */
   function nearestAtom(ev: PointerEvent): number | null {
     if (!geometry || !camera) return null;
@@ -430,14 +454,19 @@
   }
 
   function press(ev: PointerEvent) {
-    downAt = editing && ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null;
+    // A second finger makes it a pinch, never a tap.
+    downAt = ev.isPrimary && ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null;
   }
 
   function release(ev: PointerEvent) {
-    if (!downAt || !editing) return;
+    if (!downAt) return;
+    const touch = ev.pointerType === 'touch';
+    if (!editing && !touch) return;
     const moved = Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y);
     downAt = null;
-    if (moved > 4) return;
+    if (moved > (touch ? 10 : 4)) return;
+    // A finger has no hover, so a tap reads the atom and keeps it selected.
+    if (!editing) return pickNow(ev);
     const id = nearestAtom(ev);
     if (id !== null) onpick?.(id);
   }
@@ -473,7 +502,8 @@
     onhover(id);
   }
 
-  function leave() {
+  function leave(ev: PointerEvent) {
+    if (ev.pointerType === 'touch') return;
     queued = null;
     if (hovered === null) return;
     hovered = null;
@@ -522,7 +552,15 @@
     const ro = new ResizeObserver(resize);
     ro.observe(host);
     resize();
+    // Two fingers move and zoom the device, even where one scrolls the page.
+    const pinch = (ev: TouchEvent) => {
+      if (ev.touches.length > 1 && ev.cancelable) ev.preventDefault();
+    };
+    host.addEventListener('touchmove', pinch, { passive: false });
+    // Phones drop the WebGL context of a page left in the background.
+    renderer.domElement.addEventListener('webglcontextrestored', requestRender);
     return () => {
+      host.removeEventListener('touchmove', pinch);
       ro.disconnect();
       cancelAnimationFrame(frame);
       controls?.dispose();
@@ -538,12 +576,12 @@
     if (geometry && renderer) build(geometry);
   });
 
-  // The fit moves out of the way of a card, and back when it closes.
+  // The fit follows the height of the controls over the view.
   let lastReserve = 0;
   $effect(() => {
-    const key = reserve * 10000 + reserveTop;
-    if (key !== lastReserve && camera) {
-      lastReserve = key;
+    const reserve = reserveTop + reserveBottom;
+    if (reserve !== lastReserve && camera) {
+      lastReserve = reserve;
       untrack(() => fit(true));
     }
   });
@@ -559,6 +597,7 @@
 <div
   class="viewport"
   bind:this={host}
+  style:touch-action={scrolls ? 'pan-y' : 'none'}
   class:editing
   onpointermove={pick}
   onpointerleave={leave}
@@ -576,7 +615,6 @@
   .viewport {
     position: absolute;
     inset: 0;
-    touch-action: none;
   }
   .viewport.editing {
     cursor: cell;

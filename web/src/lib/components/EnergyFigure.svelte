@@ -6,6 +6,7 @@
 <script lang="ts">
   import { layoutLegend } from '../legend';
   import { nearestIndex } from '../result';
+  import { figure, fitAxis } from '../figure';
 
   interface Props {
     energies: Float64Array;
@@ -29,13 +30,15 @@
     curveLabel?: string;
     curveSymbol?: string;
     axisLabel?: string;
+    /** Fits the value axis to the data, negative values included. Otherwise it runs from 0 in whole channels. */
+    free?: boolean;
     onselect: (index: number) => void;
     svg?: SVGSVGElement;
   }
 
   let {
     energies, transmission, ghost, bands, nk, index, pins = [], spread = null, warm = null, warmLabel = '',
-    bias = 0, energyUnit = 'eV', curveLabel = 'Transmission', curveSymbol = 'T', axisLabel = 'T(E), channels', onselect, svg = $bindable(),
+    bias = 0, energyUnit = 'eV', curveLabel = 'Transmission', curveSymbol = 'T', axisLabel = 'T(E), channels', free = false, onselect, svg = $bindable(),
   }: Props = $props();
 
   let hoverI = $state<number | null>(null);
@@ -59,20 +62,25 @@
   const y = (e: number) => pad.top + ((hi - e) / (hi - lo)) * plotH;
 
   const solved = $derived.by(() => {
-    let count = 0, max = 0;
+    let count = 0, max = 0, min = 0;
     for (let i = 0; i < transmission.length; i++) {
       const t = transmission[i];
       if (!Number.isNaN(t)) {
         count++;
         const top = spread && !Number.isNaN(spread[i]) ? t + spread[i] : t;
         if (top > max) max = top;
+        if (t < min) min = t;
       }
     }
     for (const p of pins) for (const v of p.values) if (v > max) max = v;
-    return { count, max };
+    return { count, max, min };
   });
-  const tMax = $derived(Math.max(1, Math.ceil(solved.max - 1e-6)));
-  const tx = (t: number) => tX0 + (Math.max(0, t) / tMax) * tW;
+  const axis = $derived.by(() => {
+    if (free) return fitAxis(solved.min, solved.max);
+    const hi = Math.max(1, Math.ceil(solved.max - 1e-6));
+    return { lo: 0, hi, step: [1, 2, 5, 10, 20, 50].find((s) => hi / s <= 6) ?? 100, digits: 0 };
+  });
+  const tx = (t: number) => tX0 + ((Math.max(axis.lo, t) - axis.lo) / (axis.hi - axis.lo)) * tW;
 
   const tPath = $derived.by(() => {
     let line = '';
@@ -85,7 +93,8 @@
       last = i;
     }
     if (first < 0) return { line: '', area: '' };
-    const area = `M${tX0},${y(energies[first]).toFixed(1)}${line.replace(/^M/, 'L')}L${tX0},${y(energies[last]).toFixed(1)}Z`;
+    const zero = tx(0).toFixed(1);
+    const area = `M${zero},${y(energies[first]).toFixed(1)}${line.replace(/^M/, 'L')}L${zero},${y(energies[last]).toFixed(1)}Z`;
     return { line, area };
   });
 
@@ -155,10 +164,8 @@
   });
 
   const tTicks = $derived.by(() => {
-    const step = [1, 2, 5, 10, 20, 50].find((s) => tMax / s <= 6) ?? 100;
-    const out: number[] = [];
-    for (let t = 0; t <= tMax; t += step) out.push(t);
-    return out;
+    const { lo, hi, step } = axis;
+    return Array.from({ length: Math.floor((hi - lo) / step + 1e-6) + 1 }, (_, k) => lo + k * step);
   });
 
   const energy = $derived(energies[index]);
@@ -169,7 +176,7 @@
   const stale = $derived(Number.isNaN(tNew) && !!ghost && !Number.isNaN(ghost[index]));
   const tHere = $derived(stale ? ghost![index] : tNew);
   // The value sits at whichever end of the line the curve is not.
-  const readLeft = $derived(tHere > 0.7 * tMax);
+  const readLeft = $derived(tx(tHere) > tX0 + 0.7 * tW);
 
   function fromPointer(ev: PointerEvent) {
     const svg = ev.currentTarget as SVGSVGElement;
@@ -258,7 +265,7 @@
     aria-valuemin={lo}
     aria-valuemax={hi}
     aria-valuenow={energy}
-    aria-valuetext={`${fmtE(energy)} ${energyUnit}, ${curveLabel.toLowerCase()} ${Number.isNaN(tHere) ? 'not solved yet' : tHere.toFixed(2)}`}
+    aria-valuetext={`${fmtE(energy)} ${energyUnit}, ${curveLabel.toLowerCase()} ${Number.isNaN(tHere) ? 'not solved yet' : figure(tHere, 2)}`}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={() => (dragging = false)}
@@ -285,7 +292,7 @@
 
     {#each tTicks as t (t)}
       <line class="grid" x1={tx(t)} x2={tx(t)} y1={pad.top} y2={pad.top + plotH} />
-      <text class="tick" x={tx(t)} y={pad.top + plotH + 16} text-anchor="middle">{t}</text>
+      <text class="tick" x={tx(t)} y={pad.top + plotH + 16} text-anchor="middle">{axis.digits > 3 ? figure(t, 0) : figure(Math.abs(t) < axis.step / 2 ? 0 : t, t === 0 ? 0 : axis.digits)}</text>
     {/each}
     {#if showBands}
       <text class="tick" x={pad.left} y={pad.top + plotH + 16}>0</text>
@@ -341,7 +348,7 @@
       <g class="hover" transform={`translate(0 ${y(energies[hoverI]).toFixed(1)})`} aria-hidden="true">
         <line x1={tX0} x2={tX0 + tW} y1="0" y2="0" />
         <text class="hover-text" x={tX0 + 6} y="-6">
-          {fmtE(energies[hoverI])} {energyUnit}{Number.isNaN(hoverT) ? '' : `, ${curveSymbol} = ${hoverT.toFixed(2)}`}
+          {fmtE(energies[hoverI])} {energyUnit}{Number.isNaN(hoverT) ? '' : `, ${curveSymbol} = ${figure(hoverT, 2)}`}
         </text>
       </g>
     {/if}
@@ -350,7 +357,7 @@
       <line x1={pad.left - 4} x2={tX0 + tW} y1="0" y2="0" />
       {#if !Number.isNaN(tHere)}
         <circle class:stale cx={tx(tHere)} cy="0" r="3.5" />
-        <text class="t-read" class:stale x={readLeft ? tX0 + 6 : tX0 + tW - 4} y="-7" text-anchor={readLeft ? 'start' : 'end'}>{curveSymbol} = {tHere.toFixed(2)}</text>
+        <text class="t-read" class:stale x={readLeft ? tX0 + 6 : tX0 + tW - 4} y="-7" text-anchor={readLeft ? 'start' : 'end'}>{curveSymbol} = {figure(tHere, 2)}</text>
       {/if}
       <rect class="chip" x={0} y={-11} width={pad.left - 6} height="22" rx="5" />
       <text class="chip-text" x={(pad.left - 6) / 2} y="0" text-anchor="middle" dominant-baseline="central">{fmtE(energy)}</text>
@@ -363,7 +370,7 @@
     position: relative;
     width: 100%;
     height: 100%;
-    min-height: 320px;
+    min-height: 200px;
   }
   svg {
     position: absolute;

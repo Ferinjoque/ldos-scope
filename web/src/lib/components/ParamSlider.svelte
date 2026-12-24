@@ -46,11 +46,16 @@
     if (s !== value) oncommit(s);
   }
 
+  // A phone keyboard is closed by tapping away, so leaving the field keeps what was typed.
+  function typed() {
+    const v = Number((text ?? '').trim().replace('−', '-').replace(',', '.'));
+    if (text?.trim() && Number.isFinite(v)) commit(v);
+    text = null;
+  }
+
   function field(ev: KeyboardEvent) {
     const el = ev.currentTarget as HTMLInputElement;
     if (ev.key === 'Enter') {
-      const v = Number(el.value.replace('−', '-'));
-      if (Number.isFinite(v)) commit(v);
       el.blur();
     } else if (ev.key === 'Escape') {
       text = null;
@@ -62,7 +67,7 @@
   let scrub: { x: number; v: number; moved: boolean } | null = null;
 
   function scrubDown(ev: PointerEvent) {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || ev.pointerType === 'touch') return;
     (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
     scrub = { x: ev.clientX, v: value, moved: false };
   }
@@ -99,14 +104,15 @@
       <input
         class="field"
         type="text"
-        inputmode="decimal"
+        inputmode={range.min < 0 ? 'text' : 'decimal'}
+        enterkeyhint="done"
         aria-label={`${label}${unit ? `, ${unit}` : ''}`}
         value={text ?? fmt(shown)}
-        size={Math.max(3, fmt(range.max).length)}
+        size={Math.max(3, fmt(range.max).length, fmt(range.min).length)}
         onfocus={(ev) => ev.currentTarget.select()}
         oninput={(ev) => (text = ev.currentTarget.value)}
         onkeydown={field}
-        onblur={() => (text = null)}
+        onblur={typed}
       />
       {#if unit}<span class="unit">{unit}</span>{/if}
     </span>
@@ -121,13 +127,16 @@
     value={shown}
     style:--fill={`${fill}%`}
     aria-valuetext={`${fmt(shown)} ${unit}`.trim()}
+    aria-describedby={hint ? `${id}-hint` : undefined}
     oninput={(ev) => emitLive(Number(ev.currentTarget.value))}
     onchange={(ev) => commit(Number(ev.currentTarget.value))}
   />
+  {#if hint}<span class="visually-hidden" id={`${id}-hint`}>{hint}</span>{/if}
 </div>
 
 <style>
   .param {
+    position: relative;
     display: grid;
     gap: var(--space-2xs);
     min-width: 0;
@@ -209,7 +218,7 @@
     height: 16px;
     /* Centres the 16px thumb on the 4px track. */
     margin-top: -6px;
-    border: 0;
+    border: 1.5px solid var(--color-ink-2);
     border-radius: 50%;
     background: var(--color-cotton);
     box-shadow: var(--edge-stock), var(--cast-stock);
@@ -218,7 +227,8 @@
   .range::-moz-range-thumb {
     width: 16px;
     height: 16px;
-    border: 0;
+    box-sizing: border-box;
+    border: 1.5px solid var(--color-ink-2);
     border-radius: 50%;
     background: var(--color-cotton);
     box-shadow: var(--edge-stock), var(--cast-stock);
@@ -237,6 +247,24 @@
   @media (pointer: coarse) {
     .range {
       height: 44px;
+    }
+    .range::-webkit-slider-thumb {
+      width: 22px;
+      height: 22px;
+      margin-top: -9px;
+    }
+    .range::-moz-range-thumb {
+      width: 22px;
+      height: 22px;
+    }
+    /* Safari zooms the page into any field set smaller than 16px. */
+    .field {
+      min-height: 44px;
+      font-size: 16px;
+    }
+    .scrub {
+      touch-action: auto;
+      cursor: default;
     }
   }
 </style>

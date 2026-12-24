@@ -43,6 +43,11 @@
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     // Below the target when it fits, else above, else inside its top edge.
+    // Beside it when the target fills the height of a phone held sideways.
+    if (r.height > vh - 160 && r.left - cw - 14 >= 12) {
+      card = { x: r.left - cw - 14, y: Math.max(12, (vh - ch) / 2), above: false };
+      return;
+    }
     let y = r.bottom + 14;
     let above = false;
     if (y + ch > vh - 12) {

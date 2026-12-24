@@ -222,7 +222,7 @@ try {
     await clickText('[role=tab]', 'Measure');
     await setRange('samples', 4);
     await z.waitForFunction(() => /Mean ± spread/.test(document.querySelector('.figure svg')?.textContent ?? ''), { timeout: 5000 });
-    await z.waitForFunction(() => document.querySelector('.status.wide')?.dataset.state === 'done', { timeout: 60000 });
+    await z.waitForFunction(() => document.querySelector('.status')?.dataset.state === 'done', { timeout: 60000 });
   });
 
   await step('(n) an example opens with its note and settings', async () => {
@@ -256,6 +256,86 @@ try {
     if (errors.length) throw new Error(errors.join(' | '));
   });
   await z.close();
+
+  // A phone: the device stays in view, one finger over it scrolls the page.
+  const phone = await browser.newPage();
+  await phone.setViewport({ width: 390, height: 664, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  watch(phone);
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const swipe = async (x, y, dy) => {
+    await phone.touchscreen.touchStart(x, y);
+    for (let i = 1; i <= 12; i++) {
+      await phone.touchscreen.touchMove(x, y + (dy * i) / 12);
+      await pause(16);
+    }
+    await phone.touchscreen.touchEnd();
+    await pause(400);
+  };
+  const middle = (selector, fy = 0.5) =>
+    phone.$eval(selector, (el, fy) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height * fy]; }, fy);
+
+  await step('(q) on a phone, a swipe over the device scrolls the page and the device stays on screen', async () => {
+    await phone.goto(new URL('?d=zigzag', base).href, { waitUntil: 'load' });
+    await status(phone);
+    await phone.evaluate(() => [...document.querySelectorAll('.intro button')].at(-1)?.click());
+    await pause(500);
+    const [x, y] = await middle('.viewport');
+    await swipe(x, y, -240);
+    const { scrolled, top } = await phone.evaluate(() => ({ scrolled: scrollY, top: document.querySelector('.stage').getBoundingClientRect().top }));
+    if (scrolled < 100) throw new Error(`the page moved ${scrolled} px`);
+    if (top < 0 || top > 20) throw new Error(`the device sits at ${top} px`);
+    return `${scrolled} px`;
+  });
+
+  await step('(r) on a phone, a tap reads the atom under the finger', async () => {
+    await phone.evaluate(() => scrollTo(0, 0));
+    await pause(300);
+    await phone.touchscreen.tap(...(await middle('.viewport', 0.62)));
+    await phone.waitForFunction(() => document.querySelector('.readout dt')?.textContent === 'Atom', { timeout: 3000 });
+  });
+
+  await step('(r2) on a phone, a drag on the plot moves the energy and leaves the page where it is', async () => {
+    const before = await num(phone, 'aria-valuenow');
+    await phone.$eval('.plots', (el) => el.scrollIntoView({ block: 'end' }));
+    await pause(300);
+    const at = await phone.evaluate(() => scrollY);
+    await swipe(...(await middle('.figure svg', 0.55)), -50);
+    const after = await num(phone, 'aria-valuenow');
+    if (!(after > before + 0.3)) throw new Error(`energy ${before} -> ${after}`);
+    if (Math.abs((await phone.evaluate(() => scrollY)) - at) > 2) throw new Error('the page moved');
+    return `${before.toFixed(2)} -> ${after.toFixed(2)}`;
+  });
+
+  await step('(s) a typed value is kept when the field loses focus', async () => {
+    await phone.$eval('input[aria-label="Width, zigzag chains"]', (el) => {
+      el.focus();
+      el.value = '9';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.blur();
+    });
+    await phone.waitForFunction(() => new URLSearchParams(location.search).get('width') === '9', { timeout: 4000 });
+  });
+  await phone.close();
+
+  await step('(u) the introduction describes the device that is open', async () => {
+    const context = await browser.createBrowserContext();
+    const p = await context.newPage();
+    await p.goto(new URL('?d=wire', base).href, { waitUntil: 'load' });
+    const text = await p.waitForSelector('.intro p', { timeout: 5000 }).then((el) => el.evaluate((e) => e.textContent));
+    await context.close();
+    if (!/nanowire 5 by 5/.test(text)) throw new Error(text.trim().slice(0, 60));
+  });
+
+  await step('(v) a narrow embed shows the device and the plot side by side', async () => {
+    const p = await browser.newPage();
+    await p.setViewport({ width: 700, height: 450 });
+    await p.goto(new URL('?embed=1', base).href, { waitUntil: 'load' });
+    await status(p);
+    const [stage, plot] = await p.$$eval('.stage, .plots', (els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+    await p.close();
+    if (stage.width < 250 || stage.height < 300) throw new Error(`the device is ${stage.width} by ${stage.height}`);
+    if (plot.bottom > 450) throw new Error('the plot runs off the frame');
+  });
 
   await step('(g) no horizontal overflow at 375 px', async () => {
     const p3 = await browser.newPage();

@@ -92,7 +92,7 @@ export function plaquette(kind: Kind): number {
 }
 /** Flux through one plaquette in flux quanta h/e. */
 export function fluxPerPlaquette(p: Params): number {
-  return (p.field * plaquette(p.kind)) / 4.135667e5;
+  return (p.field * plaquette(p.kind)) / 4.135668e5;
 }
 
 export function defaults(kind: Kind): Params {

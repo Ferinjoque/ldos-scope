@@ -52,7 +52,7 @@ if __name__ == "__main__":
         curve=conductance,
         currents=False,
         title="Majorana nanowire",
-        note="A Rashba nanowire on a superconductor in a strong Zeeman field. At zero energy the density gathers at the two ends and the conductance from the left lead peaks at 2e²/h. Move the energy into the gap and the ends go dark.",
+        note="A Rashba nanowire on a superconductor in a strong Zeeman field. At zero energy the density gathers at the two ends and the conductance from the left lead peaks at 2e²/h. Move the energy into the gap and both ends fade.",
         curve_label="Conductance",
         curve_symbol="G",
         energy_unit="Δ",

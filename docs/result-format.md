@@ -15,7 +15,7 @@ A result is one JSON object. Large arrays are base64 strings of little-endian 32
 | `channels` | E lists of transmission eigenvalues | no |
 | `onsite` | `f32`, N | no |
 | `bands` | `{"nk": K, "values": f32}`, K × bands, at even steps of k from 0 to π | no |
-| `start` | energy selected when the file opens | no |
+| `start` | energy selected when the file opens. It also sets the fixed colour scale | no |
 | `title`, `note`, `source` | plain text | no |
 | `energyUnit`, `lengthUnit` | default `eV` and `Å` | no |
 | `curveLabel`, `curveSymbol` | default `Transmission` and `T` | no |

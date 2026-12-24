@@ -68,6 +68,13 @@ try {
     await page.$eval(slider, (el) => el.focus()); // an SVG element
     for (let i = 0; i < 2; i++) await page.keyboard.press('PageUp');
     await shoot(page, 'majorana-gap');
+    const top = () => page.$eval('.stage .bar', (e) => e.textContent.trim().match(/[\d.]+$/)[0]);
+    const fixed = await top();
+    await click(page, '[role=radio]', 'Per energy');
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('scale') === 'each', { timeout: 3000 });
+    const own = await top();
+    await click(page, '[role=radio]', 'Fixed scale');
+    if (!(Number(own) < Number(fixed) / 5)) throw new Error(`scale ${fixed} fixed, ${own} per energy`);
     return page.$eval(slider, (e) => e.getAttribute('aria-valuetext'));
   });
 

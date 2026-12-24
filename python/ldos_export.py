@@ -50,7 +50,7 @@ def write_result(
     channels   one list of transmission eigenvalues per energy
     onsite     (sites,)
     bands      (k points, bands) lead energies at even steps of k from 0 to pi
-    start      energy selected when the file opens
+    start      energy selected when the file opens, which also sets the colour scale
     """
     pos = np.asarray(positions, dtype=float)
     if pos.ndim != 2 or not 1 <= pos.shape[1] <= 3 or len(pos) == 0:

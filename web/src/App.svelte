@@ -66,6 +66,7 @@
   /** What ?data= holds for the open result. Empty for a file from this computer. */
   let resultRef = $state('');
   let resultError = $state('');
+  let scaling = $state<'shared' | 'each'>(initial.query.get('scale') === 'each' ? 'each' : 'shared');
   let dropping = $state(false);
   let resultInput: HTMLInputElement | undefined = $state();
   let importing = $state(false);
@@ -120,7 +121,16 @@
   // Colour scale per energy: the 99th-percentile value, but never below 2.2
   // times the median. A localised state (an edge, a vacancy) saturates to
   // ink while the bulk stays light; a uniform spread lands mid-scale.
-  const scaleMax = $derived(values && geometry ? colourScale(values, geometry.vacancies) : 0);
+  // An opened result can hold one scale for all its energies, so a state that
+  // fades with energy looks fainter. The energy the file opens at sets it, or
+  // the densest energy when the file names none.
+  const sharedMax = $derived.by(() => {
+    if (!result) return 0;
+    const { ldos, start, geometry: g } = result;
+    const at = start === null ? 0 : colourScale(ldos[nearest(result.energies, start)], g.vacancies);
+    return at || ldos.reduce((m, l) => Math.max(m, colourScale(l, g.vacancies)), 0);
+  });
+  const scaleMax = $derived(!values || !geometry ? 0 : result && scaling === 'shared' ? sharedMax : colourScale(values, geometry.vacancies));
   const brightest = $derived.by(() => {
     if (!values) return null;
     let b = 0;
@@ -594,6 +604,7 @@
     if (!result) return deviceQuery();
     const q = new URLSearchParams(resultRef ? { data: resultRef, e: String(Number(eHere.toPrecision(6))) } : {});
     if (resultRef && view !== 'ldos') q.set('v', view);
+    if (resultRef && scaling === 'each') q.set('scale', 'each');
     if (embed) q.set('embed', '1');
     return q.toString();
   };
@@ -811,6 +822,15 @@
         <ColorBar max={scaleMax || 1} name={view === 'channel' ? `Channel ${channel + 1}, |ψ|²` : `LDOS, states/${unit}`} />
       {/if}
       <div class="tools">
+        {#if result && view === 'ldos'}
+          <Segmented
+            label="Colour scale"
+            options={[{ value: 'shared', label: 'Fixed scale' }, { value: 'each', label: 'Per energy' }]}
+            value={scaling}
+            onchange={(v) => (scaling = v)}
+            small
+          />
+        {/if}
         {#if views.length > 1}<Segmented label="Colour atoms by" options={views} value={view} onchange={(v) => (view = v)} small />{/if}
         {#if !embed && !result}
           <button

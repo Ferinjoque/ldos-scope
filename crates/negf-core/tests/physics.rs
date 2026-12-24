@@ -1,6 +1,6 @@
 //! Checks against results with known answers.
 
-use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands};
+use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands, off_round};
 use std::f64::consts::PI;
 
 const ETA: f64 = DEFAULT_ETA;
@@ -189,4 +189,40 @@ fn chain_band_is_cosine() {
     for (k, e) in ks.iter().zip(&es) {
         assert!((e[0] - 2.0 * T * k.cos()).abs() < 1e-12);
     }
+}
+
+#[test]
+fn deep_tunnelling_matches_the_exact_barrier_formula() {
+    // Square barrier of height u over m sites of a chain, solved exactly by
+    // matching plane waves outside to growing and decaying ones inside. The
+    // smallest T here is below 1e-20, far under double precision's 1e-16.
+    let (n, e, u) = (60usize, 0.5f64, 3.4f64);
+    for m in [6usize, 18, 30] {
+        let start = (n - m) / 2;
+        let mut d = clean(UnitCell::cubic_wire(1, 1, 1.0, T), n);
+        for v in &mut d.onsite[start..start + m] {
+            *v = u;
+        }
+        // Outside E = -2 cos k. Inside E = u - 2 cosh q.
+        let k = (-e / 2.0).acos();
+        let q = ((u - e) / 2.0).acosh();
+        let r = ((u / 2.0) * ((m as f64) * q).sinh() / (k.sin() * q.sinh())).powi(2);
+        let exact = 1.0 / (1.0 + r);
+        let s = Solver::new(&d, ETA);
+        for t in [s.solve(e).transmission, s.transmission(e)] {
+            assert!((t / exact - 1.0).abs() < 1e-3, "m={m} T={t:e} exact={exact:e}");
+        }
+    }
+}
+
+#[test]
+fn round_energies_solve_cleanly_once_shifted() {
+    // E = 0 is where these lattices are singular. See `off_round`.
+    let zigzag = Solver::new(&clean(UnitCell::zigzag_ribbon(14, 1.42, -2.7), 40), ETA);
+    let t = zigzag.solve(off_round(0.0)).transmission;
+    assert!((t - 1.0).abs() < 1e-3, "zigzag T={t}");
+    let armchair = Solver::new(&clean(UnitCell::armchair_ribbon(17, 1.42, -2.7), 24), ETA);
+    let p = armchair.solve(off_round(0.0));
+    let low = p.ldos.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!((p.transmission - 1.0).abs() < 1e-3 && low > -1e-6, "armchair T={} lowest LDOS={low:e}", p.transmission);
 }

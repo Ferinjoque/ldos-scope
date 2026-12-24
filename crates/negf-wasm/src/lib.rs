@@ -3,7 +3,7 @@
 //! seeded) and solves its own share of the energies.
 
 use negf_core::lead::LeadCache;
-use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands};
+use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands, off_round};
 use std::sync::{Arc, OnceLock};
 
 /// One lead cache per worker, kept across devices: a drag of the gate,
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum LatticeConfig {
     /// Zigzag graphene ribbon, `width` zigzag chains.
     Zigzag {
@@ -215,9 +215,9 @@ impl Simulation {
     }
 
     pub fn solve(&self, energy: f64) -> Point {
-        let p = self.solver().solve(energy);
+        let p = self.solver().solve(off_round(energy));
         Point {
-            energy: p.energy,
+            energy,
             transmission: p.transmission,
             dos: p.dos,
             ldos: p.ldos.into_iter().map(|v| v as f32).collect(),
@@ -228,13 +228,13 @@ impl Simulation {
     /// Transmission only, for disorder ensembles. Skips the LDOS pass.
     #[wasm_bindgen(js_name = solveTransmission)]
     pub fn solve_transmission(&self, energy: f64) -> f64 {
-        self.solver().transmission(energy)
+        self.solver().transmission(off_round(energy))
     }
 
     /// Bond currents and one eigenchannel density at `energy`. `channel` is
     /// -1 for none, otherwise the index counting from the largest eigenvalue.
     pub fn detail(&self, energy: f64, channel: i32) -> Detail {
-        let d = self.solver().detail(energy, usize::try_from(channel).ok());
+        let d = self.solver().detail(off_round(energy), usize::try_from(channel).ok());
         Detail {
             bond_current: d.bond_current.into_iter().map(|v| v as f32).collect(),
             channel_density: d.channel_density.into_iter().map(|v| v as f32).collect(),

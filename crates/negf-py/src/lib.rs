@@ -8,7 +8,7 @@
 
 use std::thread;
 
-use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands};
+use negf_core::{DEFAULT_ETA, Device, Gate, Potential, Solver, UnitCell, bands, off_round};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -186,9 +186,9 @@ impl Simulation {
     /// ldos (per atom, states per eV) and channels (transmission
     /// eigenvalues above 1e-6, largest first).
     fn solve<'py>(&self, py: Python<'py>, e: f64) -> PyResult<Bound<'py, PyDict>> {
-        let p = py.detach(|| self.solver.solve(e));
+        let p = py.detach(|| self.solver.solve(off_round(e)));
         let d = PyDict::new(py);
-        d.set_item("energy", p.energy)?;
+        d.set_item("energy", e)?;
         d.set_item("transmission", p.transmission)?;
         d.set_item("dos", p.dos)?;
         d.set_item("ldos", p.ldos)?;
@@ -198,7 +198,7 @@ impl Simulation {
 
     /// Transmission at one energy. Skips the LDOS pass.
     fn transmission(&self, py: Python<'_>, e: f64) -> f64 {
-        py.detach(|| self.solver.transmission(e))
+        py.detach(|| self.solver.transmission(off_round(e)))
     }
 
     /// Transmission at each energy, computed on all available cores.
@@ -212,7 +212,7 @@ impl Simulation {
                     .chunks(chunk)
                     .map(|part| {
                         s.spawn(move || {
-                            part.iter().map(|&e| solver.transmission(e)).collect::<Vec<_>>()
+                            part.iter().map(|&e| solver.transmission(off_round(e))).collect::<Vec<_>>()
                         })
                     })
                     .collect();
@@ -236,7 +236,7 @@ impl Simulation {
         e: f64,
         channel: Option<usize>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let r = py.detach(|| self.solver.detail(e, channel));
+        let r = py.detach(|| self.solver.detail(off_round(e), channel));
         let d = PyDict::new(py);
         d.set_item("bond_current", r.bond_current)?;
         d.set_item("channel_density", r.channel_density)?;

@@ -29,7 +29,7 @@ export const EXAMPLES: Example[] = [
   {
     id: 'edges',
     title: 'Edge states',
-    note: 'Near zero energy a zigzag ribbon keeps its states on its two edges. The dark rows along the top and bottom carry the single channel.',
+    note: 'Near zero energy a zigzag ribbon keeps its states on its two edges. Now switch to Current. The electrons that cross the ribbon mostly go through the middle, where the density is lowest.',
     kind: 'zigzag',
     params: { width: 14, length: 40 },
     energy: 0.05,
@@ -45,7 +45,7 @@ export const EXAMPLES: Example[] = [
   {
     id: 'vacancy',
     title: 'A single vacancy',
-    note: 'Removing one carbon atom binds a state around the hole near zero energy. It shows as a dark patch, and the single channel is almost fully reflected: T falls towards 0 at E = 0.',
+    note: 'Removing one carbon atom binds a state around the hole near zero energy. It shows as a dark patch, and T falls to 0 at E = 0. The row matters. Cut one from row 3, 6, 9, 12 or 15 instead and T stays at 1, because the wave is zero there.',
     kind: 'armchair',
     params: { width: 17, length: 30, gate: 0, removed: [15 * 34 + 8] },
     energy: 0.05,
@@ -62,7 +62,7 @@ export const EXAMPLES: Example[] = [
   {
     id: 'hall',
     title: 'Quantum Hall edges',
-    note: 'A strong field bends electrons into Landau levels, and the current runs along one edge only. T sits on a plateau of 1 between the lowest levels.',
+    note: 'A strong field bends electrons into Landau levels, and the current runs along one edge only. T stays at 1 until the next level opens near 1 eV. A ribbon this narrow needs 1,000 T for that. A wider one needs far less.',
     kind: 'zigzag',
     params: { width: 30, length: 40, field: 1000 },
     energy: 0.4,

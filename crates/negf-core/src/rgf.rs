@@ -1,8 +1,8 @@
 //! Recursive Green's function sweep over the device cells.
 //!
-//! Forward pass builds the left-connected functions g_i. The backward pass
-//! turns them into the diagonal blocks G_ii (for LDOS) and the corner block
-//! G_1N (for transmission). Cost is linear in the number of cells and cubic
+//! Forward pass builds the left-connected functions g_i and the corner block G_1N
+//! (for transmission). The backward pass turns the g_i into the diagonal
+//! blocks G_ii (for LDOS). Cost is linear in the number of cells and cubic
 //! in the cell size.
 
 use crate::lattice::Device;
@@ -62,6 +62,21 @@ pub const DEFAULT_ETA: f64 = 1e-9;
 /// function at E = 0 comes out 13 times too small. At 1e-5 it matches the
 /// exact result to 1e-6, far below thermal broadening.
 pub const LEAD_ETA: f64 = 1e-5;
+
+/// How far [`off_round`] moves an energy, eV.
+pub const ENERGY_SHIFT: f64 = 1e-4;
+
+/// The energy to solve at when `energy` was asked for, 0.1 meV above it.
+///
+/// People and grids ask for round energies, and those are where a symmetric
+/// lattice is singular: at exactly E = 0 a zigzag ribbon's flat band has no
+/// velocity, and an isolated half of an armchair ribbon has a zero mode that
+/// the recursion passes through. There T of a clean ribbon comes out below 1
+/// and the LDOS loses its digits. The shift is a 250th of kT at room
+/// temperature and far below the step of any plotted curve.
+pub fn off_round(energy: f64) -> f64 {
+    energy + ENERGY_SHIFT
+}
 
 /// Eigenvalues of Gamma below this fraction of the largest are noise.
 const RANK_TOL: f64 = 1e-13;
@@ -165,14 +180,29 @@ impl Solver {
         (g_left, td_g)
     }
 
-    /// T = Tr[Gamma_R G Gamma_L G^dag] from the last cell's full G_NN. With
-    /// A = G (Gamma_L + Gamma_R) G^dag on that cell,
-    /// T = Tr[Gamma_R A] - Tr[Gamma_R G Gamma_R G^dag].
-    fn t_from_gnn(g_nn: &CMat, gr: &CMat) -> (f64, CMat) {
-        let spectral = gamma(g_nn);
-        let back = &(&(gr * g_nn) * gr) * &adj(g_nn);
-        let t = trace(&(gr * &spectral)).re - trace(&back).re;
-        (t, spectral)
+    /// T = Tr[Gamma_L G_1N Gamma_R G_1N^dag] from the corner block of G.
+    /// Every term is a product, so a T of 1e-13 keeps its digits. Taking T
+    /// from G_NN instead means subtracting two numbers of order one, which
+    /// loses everything below about 1e-8.
+    fn t_from_corner(corner: &CMat, gl: &CMat, gr: &CMat) -> f64 {
+        trace(&(&(&(gl * corner) * gr) * &adj(corner))).re.max(0.0)
+    }
+
+    /// Gamma_L and Gamma_R on the interface atoms, the only ones they touch.
+    fn interface_gammas(&self, sigma_l: &CMat, sigma_r: &CMat) -> (CMat, CMat) {
+        (
+            Self::rows_cols(&gamma(sigma_l), &self.left, &self.left),
+            Self::rows_cols(&gamma(sigma_r), &self.right, &self.right),
+        )
+    }
+
+    /// Extends the corner block by one cell, G_1,i = G_1,i-1 t g_i, from the
+    /// left rows and right columns of g_i. `None` starts it at the first cell.
+    fn extend_corner(&self, corner: Option<CMat>, g_lr: CMat) -> CMat {
+        match corner {
+            Some(c) => &self.times_t(&c) * &g_lr,
+            None => g_lr,
+        }
     }
 
     /// Transmission with dense products throughout. The reference the fast
@@ -184,8 +214,16 @@ impl Solver {
         let leads = self.sigmas(z_lead);
         let (sigma_l, sigma_r) = (&leads.0, &leads.1);
         let (g_left, _) = self.forward(z, sigma_l, sigma_r);
-        let gr = gamma(sigma_r);
-        Self::t_from_gnn(&g_left[self.blocks.len() - 1], &gr).0
+        Self::t_from_corner(&self.corner_dense(&g_left), &gamma(sigma_l), &gamma(sigma_r))
+    }
+
+    /// Full G_1N = g_1 t g_2 t ... g_N.
+    fn corner_dense(&self, g_left: &[CMat]) -> CMat {
+        let mut c = g_left[0].clone();
+        for g in &g_left[1..] {
+            c = &(&c * &self.coupling) * g;
+        }
+        c
     }
 
     /// [`Solver::solve`] with dense products throughout. The reference the
@@ -205,13 +243,10 @@ impl Solver {
         // The last left-connected function already sees both leads, so it is
         // the full G_NN.
         let g_nn = &g_left[n_cells - 1];
-        let gr = gamma(sigma_r);
-        let (transmission, spectral) = Self::t_from_gnn(g_nn, &gr);
-
-        // A_L = A_NN - G Gamma_R G^dag = G_N1 Gamma_L G_N1^dag. Its nonzero
-        // eigenvalues seen through Gamma_R^{1/2} = W W^dag - those of
-        // W^dag A_L W - are the transmission eigenvalues.
-        let channels = channels_from(g_nn, &gr, &spectral);
+        let corner = self.corner_dense(&g_left);
+        let (gl, gr) = (gamma(sigma_l), gamma(sigma_r));
+        let transmission = Self::t_from_corner(&corner, &gl, &gr);
+        let channels = channels_from(&corner, &gl, &gr);
 
         // Backward: G_ii = g_i + (g_i t) G_{i+1,i+1} (t^dag g_i).
         let mut ldos = vec![0.0; n_cells * n];
@@ -320,18 +355,22 @@ impl Solver {
         let (sigma_l, sigma_r) = (&leads.0, &leads.1);
         let n_cells = self.blocks.len();
         let n = self.h00.nrows();
-        let gr = gamma(sigma_r);
+        let (gl, gr) = self.interface_gammas(sigma_l, sigma_r);
         let mut inner: Option<CMat> = None;
+        let mut corner: Option<CMat> = None;
         for i in 0..n_cells {
             let a = self.cell_matrix(i, z, sigma_l, sigma_r, inner.as_ref());
-            if i == n_cells - 1 {
-                return Self::t_from_gnn(&inv(&a), &gr).0;
-            }
             let rhs = Mat::from_fn(n, self.right.len(), |r, k| {
                 if r == self.right[k] { c64::new(1.0, 0.0) } else { c64::new(0.0, 0.0) }
             });
             let cols = a.partial_piv_lu().solve(&rhs);
-            let g_rr = Mat::from_fn(self.right.len(), self.right.len(), |k, l| cols[(self.right[k], l)]);
+            let pick = |rows: &[usize]| Mat::from_fn(rows.len(), self.right.len(), |k, l| cols[(rows[k], l)]);
+            let c = self.extend_corner(corner.take(), pick(&self.left));
+            if i == n_cells - 1 {
+                return Self::t_from_corner(&c, &gl, &gr);
+            }
+            corner = Some(c);
+            let g_rr = pick(&self.right);
             inner = Some(self.inner_sigma(&g_rr));
         }
         unreachable!("a device has at least one cell")
@@ -362,9 +401,11 @@ impl Solver {
         let mut gcc_of: Vec<CMat> = Vec::with_capacity(n_cells);
         let mut inner: Option<CMat> = None;
         let mut g_nn = CMat::zeros(n, n);
+        let mut corner: Option<CMat> = None;
         let all: Vec<usize> = (0..n).collect();
         for i in 0..n_cells {
             let g = inv(&self.cell_matrix(i, z, sigma_l, sigma_r, inner.as_ref()));
+            corner = Some(self.extend_corner(corner.take(), Self::rows_cols(&g, lft, rgt)));
             if i == n_cells - 1 {
                 g_nn = g;
                 break;
@@ -376,9 +417,10 @@ impl Solver {
             diag_of.push((0..n).map(|a| g[(a, a)]).collect());
         }
 
-        let gr = gamma(sigma_r);
-        let (transmission, spectral) = Self::t_from_gnn(&g_nn, &gr);
-        let channels = channels_from(&g_nn, &gr, &spectral);
+        let (gl, gr) = self.interface_gammas(sigma_l, sigma_r);
+        let corner = corner.expect("a device has at least one cell");
+        let transmission = Self::t_from_corner(&corner, &gl, &gr);
+        let channels = channels_from(&corner, &gl, &gr);
 
         // Backward, carrying only X = G_{i+1,i+1} on the left interface.
         let mut ldos = vec![0.0; n_cells * n];
@@ -579,18 +621,17 @@ fn psd_factor(g: &CMat) -> CMat {
     Mat::from_fn(n, keep.len(), |i, m| u[(i, keep[m])] * s[keep[m]].re.sqrt())
 }
 
-/// Transmission eigenvalues from the full G_NN, Gamma_R and A_NN = i(G - G^dag).
-fn channels_from(g: &CMat, gr: &CMat, a: &CMat) -> Vec<f64> {
-    let w = psd_factor(gr);
-    if w.ncols() == 0 {
+/// Transmission eigenvalues: those of t^dag t with t = W_L^dag G_1N W_R and
+/// Gamma = W W^dag on each side.
+fn channels_from(corner: &CMat, gl: &CMat, gr: &CMat) -> Vec<f64> {
+    let (wl, wr) = (psd_factor(gl), psd_factor(gr));
+    if wl.ncols() == 0 || wr.ncols() == 0 {
         return Vec::new();
     }
-    let wd = adj(&w);
-    let q = &(&wd * g) * &w;
-    let m = &(&(&wd * a) * &w) - &(&q * &adj(&q));
-    let ev = m
+    let t = &(&adj(&wl) * corner) * &wr;
+    let ev = (&adj(&t) * &t)
         .self_adjoint_eigenvalues(Side::Lower)
-        .expect("the channel matrix is Hermitian, so its eigenvalues converge");
+        .expect("t^dag t is Hermitian, so its eigenvalues converge");
     clean_channels(ev.into_iter().rev())
 }
 

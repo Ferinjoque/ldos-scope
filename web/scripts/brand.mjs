@@ -53,7 +53,7 @@ async function shareCard() {
   const app = await browser.newPage();
   await app.setViewport({ width: 1280, height: 800, deviceScaleFactor: 2 });
   await app.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-toured', '1'));
-  await app.goto(new URL('?d=zigzag&e=0.05', base).href, { waitUntil: 'load' });
+  await app.goto(new URL('?data=ring', base).href, { waitUntil: 'load' });
   await app.waitForFunction(() => document.querySelector('.status')?.dataset.state === 'done', { timeout: 60000 });
   await new Promise((r) => setTimeout(r, 1200));
   const work = await app.$eval('.stage', (el) => {
@@ -80,8 +80,8 @@ async function shareCard() {
     </style></head><body>
     <div class="text">
       <div class="lockup"><div class="m">${mark}</div><span>ldos-scope</span></div>
-      <h1>Click an energy. See where the electrons sit.</h1>
-      <p>Quantum transport through graphene ribbons and nanowires, in the browser.</p>
+      <h1>See where the electrons are.</h1>
+      <p>Open your Kwant results in the browser and link every energy to every site.</p>
     </div>
     <img class="shot" src="data:image/png;base64,${shot}" />
   </body></html>`, { waitUntil: 'networkidle0' });

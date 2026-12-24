@@ -5,11 +5,15 @@
 [![Rust](https://img.shields.io/badge/Rust-2024%20edition-b7410e?logo=rust)](crates)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-SIMD-654ff0?logo=webassembly&logoColor=white)](crates/negf-wasm)
 
-Quantum transport through graphene ribbons and nanowires, solved in your browser tab. Pick a device and ldos-scope computes its transmission T(E) and the local density of states on every atom. Drag the energy cursor and the atoms recolour to show where the electrons sit at that energy.
+See where the electrons are. ldos-scope opens your [Kwant](https://kwant-project.org) results in the browser and links every energy to every site. Drag the cursor along the transmission curve and the device recolours by its local density of states at that energy.
+
+**[Open the app](https://ferinjoque.github.io/ldos-scope/)** or go straight to the [Majorana nanowire](https://ferinjoque.github.io/ldos-scope/?data=majorana) below and the [Aharonov-Bohm ring](https://ferinjoque.github.io/ldos-scope/?data=ring).
+
+![A superconducting nanowire solved with Kwant. As the energy cursor crosses zero, the conductance climbs to 2e²/h and the density of states gathers at the two ends of the wire.](docs/media/majorana.gif)
+
+It also has a solver of its own for graphene ribbons and nanowires, so a class can change a device and watch its transmission respond.
 
 ![A gated 6 by 6 nanowire turning in 3D while the energy cursor climbs through its subbands. The atoms recolour by their local density of states at each step.](docs/media/wire3d.gif)
-
-It also opens results from [Kwant](https://kwant-project.org), or from any code that can write a small JSON file, in the same linked views.
 
 There is no server and nothing to install. The solver runs in Web Workers next to the page, so a sweep of 241 energies over a 1,120-atom ribbon takes about 0.6 s, and you can change the device while you watch.
 
@@ -55,7 +59,7 @@ Drop the file on the page, or choose **Open a result file** in the menu. It is r
 
 Set `OMP_NUM_THREADS=1` before you run the export. Devices this small lose time to extra threads. The Majorana example ran over 100 times slower with four of them, on an 8-core laptop under WSL.
 
-The menu has two devices solved this way that the built-in solver can't do. One is a Majorana nanowire, with a zero-energy conductance peak of 2e²/h and its density at the two ends. The other is an Aharonov-Bohm ring. Their scripts are in `python/examples`. Codes other than Kwant can call `write_result` with plain arrays, or write the [file format](docs/result-format.md) themselves.
+The menu has two devices solved this way that the built-in solver can't do. One is a Majorana nanowire, with a zero-energy conductance peak of 2e²/h and its density at the two ends. The other is an Aharonov-Bohm ring. Their scripts are in `python/examples`. Opened results keep the colour scale of their first view at every energy, and a switch above the device rescales it at each one. Codes other than Kwant can call `write_result` with plain arrays, or write the [file format](docs/result-format.md) themselves.
 
 ## Quick start
 

@@ -9,6 +9,8 @@ Quantum transport through graphene ribbons and nanowires, solved in your browser
 
 ![A gated 6 by 6 nanowire turning in 3D while the energy cursor climbs through its subbands. The atoms recolour by their local density of states at each step.](docs/media/wire3d.gif)
 
+It also opens results from [Kwant](https://kwant-project.org), or from any code that can write a small JSON file, in the same linked views.
+
 There is no server and nothing to install. The solver runs in Web Workers next to the page, so a sweep of 241 energies over a 1,120-atom ribbon takes about 0.6 s, and you can change the device while you watch.
 
 ## What you can do with it
@@ -32,6 +34,28 @@ The Channels view splits the transmission into its eigenchannels and shows where
 ![Stepping through the first four transmission eigenchannels of a clean nanowire while turning it, each with a different density pattern across the wire.](docs/media/channels.gif)
 
 The rest is in the panels and menus. You can add Anderson disorder, random vacancies, edge roughness, second-neighbour hopping and a perpendicular magnetic field. You can average over disorder samples to get a localisation length, or set a temperature and bias to read off the conductance, the current and the Fano factor. Pin up to three curves to compare them, and export the plot as PNG or SVG and the curves or atoms as CSV. Six worked examples in the menu go from conductance steps to quantum Hall edges. The whole state lives in the URL, so a link reopens the same device at the same energy.
+
+## Open your own Kwant results
+
+`python/ldos_export.py` solves a finalized Kwant system over a list of energies and writes one file with its transmission, LDOS, bond currents and lead bands.
+
+```sh
+pip install "git+https://github.com/Ferinjoque/ldos-scope#subdirectory=python"
+```
+
+```python
+import numpy as np
+from ldos_export import export_kwant
+
+export_kwant("ring.json", syst.finalized(), np.linspace(0.3, 1.5, 121),
+             title="My ring", energy_unit="t", length_unit="a")
+```
+
+Drop the file on the page, or choose **Open a result file** in the menu. It is read in your browser and never uploaded. If you host the file somewhere that allows cross-origin requests, `?data=https://example.edu/ring.json` opens it from a link, and `&embed=1` makes that link fit an iframe.
+
+Set `OMP_NUM_THREADS=1` before you run the export. Devices this small lose time to extra threads. The Majorana example ran over 100 times slower with four of them, on an 8-core laptop under WSL.
+
+The menu has two devices solved this way that the built-in solver can't do. One is a Majorana nanowire, with a zero-energy conductance peak of 2e²/h and its density at the two ends. The other is an Aharonov-Bohm ring. Their scripts are in `python/examples`. Codes other than Kwant can call `write_result` with plain arrays, or write the [file format](docs/result-format.md) themselves.
 
 ## Quick start
 
@@ -119,13 +143,15 @@ point = sim.solve(0.4)                 # dict with transmission, dos, ldos and c
 detail = sim.detail(0.4, channel=0)    # bond currents and one channel's density
 ```
 
+The exporter has its own tests in `python/tests`, which check its transmission, LDOS and currents against Kwant's own functions. `pnpm smoke:results` opens results in a headless browser.
+
 ## Layout
 
-`crates/negf-core` holds the lattices, potentials, lead self-energies, the recursive Green's function solver and the lead bands. `crates/negf-wasm` exposes it to JavaScript as a `Simulation` class, and `crates/negf-py` does the same for Python. `web` is the app, built with Vite, Svelte 5 and three.js.
+`crates/negf-core` holds the lattices, potentials, lead self-energies, the recursive Green's function solver and the lead bands. `crates/negf-wasm` exposes it to JavaScript as a `Simulation` class, and `crates/negf-py` does the same for Python. `python` holds the exporter for Kwant and other codes. `web` is the app, built with Vite, Svelte 5 and three.js.
 
 ## Roadmap
 
-Next is reading TBtrans output through h5wasm, so results from SIESTA calculations open in the same viewer, followed by an exporter to Kwant systems. Replacing Lopez Sancho decimation with lead Bloch modes from a generalized eigenproblem would remove the η floor in the leads. Further out are multi-orbital models, more than two leads, and prebuilt Python wheels.
+Next is reading TBtrans output through h5wasm, so results from SIESTA calculations open in the same viewer. Replacing Lopez Sancho decimation with lead Bloch modes from a generalized eigenproblem would remove the η floor in the leads. Further out are multi-orbital models, more than two leads, and prebuilt Python wheels.
 
 ## License
 

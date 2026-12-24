@@ -28,7 +28,7 @@ const slider = '[role="slider"][aria-label="Energy"]';
 async function open(query, width = 1440, height = 900) {
   const page = await browser.newPage();
   await page.setViewport({ width, height });
-  await page.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-toured', '1'));
+  await page.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-welcomed', '1'));
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|CORS policy/.test(m.text()) && errors.push(m.text()));
   await page.goto(new URL(query, base).href, { waitUntil: 'load' });

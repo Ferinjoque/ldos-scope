@@ -74,7 +74,7 @@ const probe = () => {
 
 async function open(query) {
   const page = await browser.newPage();
-  await page.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-toured', '1'));
+  await page.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-welcomed', '1'));
   await page.evaluateOnNewDocument(probe);
   await page.setViewport({ width: 1440, height: 900 });
   if (slow) await (await page.createCDPSession()).send('Emulation.setCPUThrottlingRate', { rate: 4 });

@@ -168,6 +168,8 @@
   const tNew = $derived(transmission[index]);
   const stale = $derived(Number.isNaN(tNew) && !!ghost && !Number.isNaN(ghost[index]));
   const tHere = $derived(stale ? ghost![index] : tNew);
+  // The value sits at whichever end of the line the curve is not.
+  const readLeft = $derived(tHere > 0.7 * tMax);
 
   function fromPointer(ev: PointerEvent) {
     const svg = ev.currentTarget as SVGSVGElement;
@@ -348,7 +350,7 @@
       <line x1={pad.left - 4} x2={tX0 + tW} y1="0" y2="0" />
       {#if !Number.isNaN(tHere)}
         <circle class:stale cx={tx(tHere)} cy="0" r="3.5" />
-        <text class="t-read" class:stale x={tX0 + tW - 4} y="-7" text-anchor="end">{curveSymbol} = {tHere.toFixed(2)}</text>
+        <text class="t-read" class:stale x={readLeft ? tX0 + 6 : tX0 + tW - 4} y="-7" text-anchor={readLeft ? 'start' : 'end'}>{curveSymbol} = {tHere.toFixed(2)}</text>
       {/if}
       <rect class="chip" x={0} y={-11} width={pad.left - 6} height="22" rx="5" />
       <text class="chip-text" x={(pad.left - 6) / 2} y="0" text-anchor="middle" dominant-baseline="central">{fmtE(energy)}</text>

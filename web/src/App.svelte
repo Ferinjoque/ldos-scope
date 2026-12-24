@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import type ViewportType from './lib/components/Viewport.svelte';
   import EnergyFigure, { DASHES } from './lib/components/EnergyFigure.svelte';
   import Segmented from './lib/components/Segmented.svelte';
@@ -7,6 +8,7 @@
   import Controls from './lib/components/Controls.svelte';
   import Tour, { type Step } from './lib/components/Tour.svelte';
   import Menu from './lib/components/Menu.svelte';
+  import Intro from './lib/components/Intro.svelte';
   import { SolverPool, type Detail, type Point } from './lib/solver/pool';
   import { buildGeometry, type Geometry } from './lib/solver/geometry';
   import {
@@ -41,6 +43,10 @@
   let tab = $state<'shape' | 'potential' | 'measure'>('shape');
   let editing = $state(false);
   let example = $state<Example | null>(null);
+  const exampleAt = $derived(EXAMPLES.findIndex((x) => x.id === example?.id));
+  const nextExample = $derived(EXAMPLES[exampleAt + 1]);
+  /** One column: the settings are far below the device. */
+  const narrow = new MediaQuery('max-width: 60rem');
   let geometry = $state.raw<Geometry | null>(null);
   const grid0 = energyGrid(initial.params.kind);
   let energies = $state.raw(grid0);
@@ -144,6 +150,7 @@
     return m < (result ? 1e-9 : 1e-4);
   });
   const readAtom = $derived(hovered ?? brightest);
+  const readPeak = $derived(values && brightest !== null ? values[brightest] : 0);
 
   // With averaging on, the curve on screen is the mean over samples.
   const meanCurve = $derived.by(() => {
@@ -645,6 +652,8 @@
       viewport?.resetView();
     } else if (ev.key === 'Escape' && editing) {
       editing = false;
+    } else if (ev.key === 'Escape') {
+      endIntro();
     }
   }
 
@@ -669,12 +678,19 @@
     ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Examples' })),
     ...KWANT.map((k) => ({ id: k.id, label: k.label, group: 'Solved with Kwant' })),
     { id: 'open', label: 'Open a result file', detail: 'From Kwant or any other code. You can also drop it on the page.', group: 'Your own results' },
+    { id: 'intro', label: 'Introduction', group: 'Help' },
     { id: 'tour', label: 'Take the tour', group: 'Help' },
     { id: 'about', label: 'About', group: 'Help' },
   ];
   let touring = $state(false);
   let about: HTMLDialogElement | undefined = $state();
   function fromMenu(id: string) {
+    if (id === 'intro') {
+      if (result) closeResult();
+      introducing = true;
+      return;
+    }
+    if (id !== 'about') endIntro();
     if (id === 'tour') touring = true;
     else if (id === 'about') about?.showModal();
     else if (id === 'open') resultInput?.click();
@@ -682,25 +698,63 @@
     else openExample(id);
   }
   const tourSteps: Step[] = [
-    { target: '.stage', title: 'The device', body: 'Atoms are coloured by their density of states at the chosen energy. Drag to move, scroll to zoom.' },
-    { target: '.plots', title: 'Pick an energy', body: 'Drag the red line or use the arrow keys. Lead bands are on the left, transmission T(E) on the right.', keys: ['↑', '↓', 'Shift'] },
-    { target: '.stage .tools', title: 'Change what you see', body: 'Colour atoms by density, current or one channel. The scissors remove atoms.', keys: ['R', 'Esc'] },
-    { target: '.controls', title: 'Change the device', body: 'Shape, Potential and Measure hold every setting.' },
-    { target: '.plot-tools', title: 'Compare and share', body: 'Pin a curve to compare it with the next change. Export images or data, or copy a link to this view.' },
-    { target: '.main-menu', title: 'Start from an example', body: 'Six worked cases, from conductance steps to quantum Hall edges.' },
+    { target: '.plots', title: 'Pick an energy', body: 'Drag the red line or use the arrow keys. The bands of the contacts are on the left. T(E) on the right steps up each time the line crosses into a new band.', keys: ['↑', '↓'] },
+    { target: '.stage .tools', title: 'Change what you see', body: 'Switch from density to the current or a single channel. The scissors cut atoms out. Drag the device to move it and scroll to zoom.' },
+    { target: '.controls', title: 'Change the device', body: 'Resize it, add a gate, disorder or a magnetic field, and the whole curve is solved again in under a second.' },
+    { target: '.main-menu', title: 'Go further', body: 'Six worked examples, two devices solved with Kwant, and a way to open your own results.' },
   ];
-  // First visit only, never in an embed.
-  $effect(() => {
-    if (embed || linked) return;
+
+  // First visit only, never in an embed or on a link to a result.
+  let introducing = $state(!embed && !linked && !welcomed());
+  function welcomed(): boolean {
     try {
-      if (!localStorage.getItem('ldos-scope-toured')) {
-        localStorage.setItem('ldos-scope-toured', '1');
-        setTimeout(() => (touring = true), 900);
-      }
+      return !!localStorage.getItem('ldos-scope-welcomed');
     } catch {
-      /* storage blocked: no tour */
+      return false;
     }
+  }
+  function endIntro() {
+    if (!introducing) return;
+    introducing = false;
+    try {
+      localStorage.setItem('ldos-scope-welcomed', '1');
+    } catch {
+      /* storage blocked: the intro shows again next time */
+    }
+  }
+
+  // Behind the intro the energy goes up and back once, so the first thing a
+  // visitor sees is the atoms answering to the red line. Any touch ends it.
+  const PREVIEW_MS = 4600;
+  let previewing = 0;
+  let previewFrom = 0;
+  $effect(() => {
+    if (!introducing || seconds === null || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    return untrack(() => {
+      const from = (previewFrom = index);
+      const to = nearest(energies, energies[from] + 1.3);
+      const began = performance.now();
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - began) / PREVIEW_MS);
+        index = Math.round(from + ((to - from) * (1 - Math.cos(2 * Math.PI * t))) / 2);
+        previewing = t < 1 ? requestAnimationFrame(tick) : 0;
+      };
+      previewing = requestAnimationFrame(tick);
+      return () => endPreview(false);
+    });
   });
+  /** Stops the preview, back at the energy it left from unless `keep`. */
+  function endPreview(keep: boolean) {
+    if (!previewing) return;
+    cancelAnimationFrame(previewing);
+    previewing = 0;
+    if (!keep) index = previewFrom;
+  }
+  // Someone who grabs the line or presses an arrow takes over from where it is.
+  function interrupt(ev: Event) {
+    const arrow = ev instanceof KeyboardEvent && ev.key.startsWith('Arrow');
+    endPreview(arrow || !!(ev.target as Element).closest?.('.plots'));
+  }
   const exportItems = [
     { id: 'png', label: 'Plot as PNG' },
     { id: 'svg', label: 'Plot as SVG' },
@@ -710,7 +764,7 @@
   ];
 </script>
 
-<svelte:window onkeydown={globalKey} ondragover={dragged} ondragleave={(ev) => !ev.relatedTarget && (dropping = false)} ondrop={dropped} />
+<svelte:window onkeydown={globalKey} onkeydowncapture={interrupt} onpointerdowncapture={interrupt} ondragover={dragged} ondragleave={(ev) => !ev.relatedTarget && (dropping = false)} ondrop={dropped} />
 
 <input
   bind:this={resultInput}
@@ -805,7 +859,7 @@
         current={view === 'current' && detail ? detail.current : null}
         {editing}
         label={viewLabel}
-        reserve={example ? cardHeight + 24 : 0}
+        reserve={example && narrow.current ? cardHeight + 24 : 0}
         reserveTop={topHeight}
         onhover={(a) => (hovered = a)}
         onpick={toggleAtom}
@@ -819,7 +873,7 @@
           Current from the left lead, arrow size by share of the largest
         </p>
       {:else}
-        <ColorBar max={scaleMax || 1} name={view === 'channel' ? `Channel ${channel + 1}, |ψ|²` : `LDOS, states/${unit}`} />
+        <ColorBar max={scaleMax || 1} over={!!values && readPeak > scaleMax * 1.005} name={view === 'channel' ? `Channel ${channel + 1}, |ψ|²` : `LDOS, states/${unit}`} />
       {/if}
       <div class="tools">
         {#if result && view === 'ldos'}
@@ -885,15 +939,15 @@
       <p class="overlay edit-hint" role="status">Click an atom to remove it, or a ring to put it back. <kbd>Esc</kbd> to stop.</p>
     {/if}
 
-    {#if example}
+    {#if example && narrow.current}
       <aside class="overlay example" aria-label={example.title} aria-live="polite" bind:clientHeight={cardHeight}>
         <h2>{example.title}</h2>
         <p>{example.note}</p>
         <button class="btn" type="button" onclick={() => (example = null)}>Got it</button>
       </aside>
     {:else if geometry && values && readAtom !== null}
-      <dl class="overlay readout" aria-label={hovered === null ? `Brightest ${thing}` : `The ${thing} under the pointer`} aria-live="off">
-        <div><dt>{hovered === null ? `Brightest ${thing}` : result ? 'Site' : 'Atom'}</dt><dd>{readAtom}</dd></div>
+      <dl class="overlay readout" aria-label={hovered === null ? `Peak ${thing}` : `The ${thing} under the pointer`} aria-live="off">
+        <div><dt>{hovered === null ? `Peak ${thing}` : result ? 'Site' : 'Atom'}</dt><dd>{readAtom}</dd></div>
         <div>
           <dt>Position</dt>
           <dd>{drawnAt(readAtom, 0)}, {drawnAt(readAtom, 1)}{flat ? '' : `, ${drawnAt(readAtom, 2)}`} {lengthUnit}</dd>
@@ -958,13 +1012,13 @@
       energyUnit={unit}
       curveLabel={result?.curveLabel}
       curveSymbol={result?.curveSymbol}
-      axisLabel={result ? `${result.curveSymbol}(E)` : undefined}
+      axisLabel={result ? `${result.curveSymbol}(E)${result.curveUnit ? `, ${result.curveUnit}` : ''}` : undefined}
       onselect={select}
     />
 
     <dl class="measure">
       {#if result}
-        <div><dt>{result.curveLabel}</dt><dd>{curve[index].toFixed(3)}</dd></div>
+        <div><dt>{result.curveLabel}</dt><dd>{curve[index].toFixed(3)}{#if result.curveUnit}{' '}<span class="unit">{result.curveUnit}</span>{/if}</dd></div>
       {:else}
       <div>
         <dt>{measure.temperature > 0 ? `G at ${measure.temperature} K` : 'G'}</dt>
@@ -988,8 +1042,34 @@
   </section>
 
   {#if !embed}
-    <section class="controls enter" aria-label={result ? 'About this result' : 'Device settings'}>
-      {#if result}
+    <section class="controls enter" class:introducing aria-label={introducing ? 'Introduction' : result ? 'About this result' : 'Device settings'}>
+      {#if introducing}
+        <Intro
+          atoms={geometry?.atoms ?? 0}
+          energies={total}
+          ontour={() => {
+            endIntro();
+            touring = true;
+          }}
+          onresult={() => {
+            endIntro();
+            openFrom('majorana');
+          }}
+          onclose={endIntro}
+        />
+      {:else if example && !narrow.current}
+        <div class="result example-note" aria-live="polite">
+          <p class="facts">Example {exampleAt + 1} of {EXAMPLES.length}</p>
+          <h2>{example.title}</h2>
+          <p>{example.note}</p>
+          <div class="acts">
+            <button class="btn" type="button" onclick={() => (example = null)}>Change the settings</button>
+            {#if nextExample}
+              <button class="btn" type="button" onclick={() => openExample(nextExample.id)}>Next: {nextExample.title}</button>
+            {/if}
+          </div>
+        </div>
+      {:else if result}
         <div class="result">
           <h2>{result.title}</h2>
           {#if result.note}<p>{result.note}</p>{/if}
@@ -1022,9 +1102,13 @@
   <dialog class="about" bind:this={about} aria-labelledby="about-title" onclick={(ev) => ev.target === about && about?.close()}>
     <h2 id="about-title">About</h2>
     <p>
-      Each energy is one recursive Green’s function sweep along the device, with Sancho-Rubio
-      self-energies for the two leads. Transmission, local density of states, bond currents and
-      eigenchannels all come from the same sweep.
+      Each energy is one recursive Green’s function sweep along the device, with López Sancho
+      self-energies for the two leads. It gives the transmission and the local density of states.
+      Bond currents and channel densities take a second sweep at the energy you pick.
+    </p>
+    <p>
+      The model is one orbital per atom with no spin and no interactions between electrons. Its
+      results are checked against <a href="https://kwant-project.org" target="_blank" rel="noopener">Kwant</a>.
     </p>
     <p>
       Everything runs in this tab. Nothing is sent to a server.
@@ -1394,6 +1478,12 @@
     gap: var(--space-xs);
     padding-top: var(--space-md);
   }
+  /* As tall as the settings, so the device keeps its size. */
+  .example-note {
+    align-content: center;
+    min-height: 254px;
+    padding-top: 0;
+  }
   .result h2 {
     font-size: 15px;
     font-weight: 600;
@@ -1485,7 +1575,10 @@
   .measure {
     display: flex;
     flex-wrap: wrap;
+    align-content: start;
     gap: var(--space-2xs) var(--space-lg);
+    /* Two lines always, so the plot keeps its height as channels open. */
+    min-height: 53px;
     margin: 0;
     padding: var(--space-xs) var(--space-sm) 0 52px;
     border-top: 1px solid var(--color-rule);
@@ -1582,6 +1675,12 @@
       height: auto;
       min-height: 0;
       padding: var(--space-sm) var(--space-md) var(--space-lg);
+    }
+    /* An animated ancestor would pin the intro sheet to this panel. */
+    .controls.introducing {
+      padding: 0;
+      box-shadow: none;
+      animation: none;
     }
     .plots {
       grid-row: 2;

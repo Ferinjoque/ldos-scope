@@ -19,5 +19,6 @@ A result is one JSON object. Large arrays are base64 strings of little-endian 32
 | `title`, `note`, `source` | plain text | no |
 | `energyUnit`, `lengthUnit` | default `eV` and `Å` | no |
 | `curveLabel`, `curveSymbol` | default `Transmission` and `T` | no |
+| `curveUnit` | shown after the curve's value, such as `e²/h`. Left out for a pure number | no |
 
 A device whose sites share one z is drawn flat. Any other is drawn in 3D.

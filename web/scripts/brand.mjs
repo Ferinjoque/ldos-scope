@@ -52,7 +52,7 @@ function ico(images) {
 async function shareCard() {
   const app = await browser.newPage();
   await app.setViewport({ width: 1280, height: 800, deviceScaleFactor: 2 });
-  await app.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-toured', '1'));
+  await app.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-welcomed', '1'));
   await app.goto(new URL('?data=ring', base).href, { waitUntil: 'load' });
   await app.waitForFunction(() => document.querySelector('.status')?.dataset.state === 'done', { timeout: 60000 });
   await new Promise((r) => setTimeout(r, 1200));

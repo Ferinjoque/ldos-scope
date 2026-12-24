@@ -4,20 +4,22 @@
   interface Props {
     max: number;
     name?: string;
+    /** Some values lie beyond the end of the scale. */
+    over?: boolean;
   }
 
-  let { max, name = 'LDOS, states/eV' }: Props = $props();
+  let { max, name = 'LDOS, states/eV', over = false }: Props = $props();
   const gradient = cssGradient();
   const fmt = (v: number) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2));
 </script>
 
-<div class="bar" role="img" aria-label={`Colour scale for ${name}, 0 to ${fmt(max)}, paper to coral to ink`}>
+<div class="bar" role="img" aria-label={`Colour scale for ${name}, 0 to ${fmt(max)}${over ? ' and above' : ''}, paper to coral to ink`}>
   <span class="name">{name}</span>
   <span class="ramp" style:background={gradient}></span>
   <span class="ticks">
     <span>0</span>
     <span>{fmt(max / 2)}</span>
-    <span>{fmt(max)}</span>
+    <span title={over ? 'The darkest atoms go beyond this value' : undefined}>{over ? '≥ ' : ''}{fmt(max)}</span>
   </span>
 </div>
 

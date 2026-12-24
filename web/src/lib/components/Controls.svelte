@@ -86,7 +86,7 @@
         <span class="row-label">Atoms removed by hand <span class="figure">{params.removed.length}</span></span>
         <button class="btn" type="button" onclick={() => update({ removed: [] })}>Put them back</button>
       {:else}
-        <span class="row-label muted">Use the scissors on the device view.</span>
+        <span class="row-label muted">To remove single atoms, use the scissors above the device.</span>
       {/if}
       {#if ribbon}
         <input bind:this={file} class="visually-hidden" type="file" accept=".xyz,text/plain" tabindex="-1"

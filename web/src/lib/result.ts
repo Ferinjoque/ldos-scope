@@ -11,6 +11,8 @@ export interface Result {
   lengthUnit: string;
   curveLabel: string;
   curveSymbol: string;
+  /** Unit of the curve, empty for a pure number. */
+  curveUnit: string;
   energies: Float64Array<ArrayBuffer>;
   curve: Float64Array<ArrayBuffer>;
   dos: Float64Array<ArrayBuffer>;
@@ -121,6 +123,7 @@ export function parseResult(text: string): Result {
     lengthUnit: word(d.lengthUnit, 'Å'),
     curveLabel: word(d.curveLabel, 'Transmission'),
     curveSymbol: word(d.curveSymbol, 'T'),
+    curveUnit: word(d.curveUnit, ''),
     energies,
     curve,
     dos: Float64Array.from(ldos, (l) => l.reduce((a, b) => a + b, 0)),

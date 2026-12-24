@@ -47,17 +47,33 @@ try {
     await status(page);
   });
 
-  await step('(t) a first visit opens the six-step tour, which closes on Done', async () => {
-    await page.waitForSelector('#tour-title', { timeout: 5000 });
+  await step('(t) a first visit gets the intro, the energy moves by itself, then the tour runs', async () => {
+    const title = await page.$eval('#intro-title', (e) => e.textContent);
+    const seen = new Set();
+    for (let i = 0; i < 12; i++) {
+      seen.add(await num(page, 'aria-valuenow'));
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    if (seen.size < 4) throw new Error(`the energy took ${seen.size} values`);
+    await page.click('.intro .btn.primary');
+    await page.waitForSelector('#tour-title', { timeout: 3000 });
+    if (await page.$('.intro')) throw new Error('the intro stayed open behind the tour');
+    const start = await num(page, 'aria-valuenow');
+    if (Math.abs(start - 0.1) > 1e-6) throw new Error(`the energy was left at ${start}`);
     const titles = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       titles.push(await page.$eval('#tour-title', (e) => e.textContent));
-      const buttons = await page.$$('[aria-labelledby=tour-title] .btn.primary');
-      await buttons[0].click();
+      await page.click('[aria-labelledby=tour-title] .btn.primary');
       await new Promise((r) => setTimeout(r, 150));
     }
     if (await page.$('#tour-title')) throw new Error('tour still open');
-    return titles.join(' / ');
+    return [title, ...titles].join(' / ');
+  });
+
+  await step('(t2) the intro does not come back on a second visit', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await status(page);
+    if (await page.$('.intro')) throw new Error('the intro came back');
   });
 
   await step('(a) no console or page errors', async () => {
@@ -213,10 +229,17 @@ try {
     await z.click('.main-menu .trigger');
     await new Promise((r) => setTimeout(r, 400));
     await clickText('[role=menuitem] .label', 'A single vacancy');
-    await z.waitForSelector('.example', { timeout: 3000 });
+    await z.waitForSelector('.example-note', { timeout: 3000 });
+    const place = await z.$eval('.example-note .facts', (e) => e.textContent);
+    if (place !== 'Example 4 of 6') throw new Error(place);
     // The URL follows a moment later, once the new device is in.
     await z.waitForFunction(() => new URLSearchParams(location.search).get('d') === 'armchair', { timeout: 15000, polling: 200 });
-    return new URL(z.url()).searchParams.toString();
+    const query = new URL(z.url()).searchParams.toString();
+    await clickText('.example-note .btn', 'Next: Anderson localisation');
+    await z.waitForFunction(() => document.querySelector('.example-note .facts')?.textContent === 'Example 5 of 6', { timeout: 3000 });
+    await clickText('.example-note .btn', 'Change the settings');
+    await z.waitForSelector('.controls [role=tab]', { timeout: 3000 });
+    return query;
   });
 
   await step('(o) embed mode shows the stage and plot only', async () => {

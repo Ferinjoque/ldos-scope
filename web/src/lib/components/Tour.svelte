@@ -33,7 +33,7 @@
     if (!open || !step) return;
     const el = document.querySelector(step.target);
     if (!el) return;
-    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    el.scrollIntoView({ block: 'nearest' });
     await tick();
     const r = el.getBoundingClientRect();
     const pad = 6;
@@ -84,7 +84,7 @@
   }
 </script>
 
-<svelte:window onkeydown={key} onresize={place} />
+<svelte:window onkeydown={key} onresize={place} onscroll={place} />
 
 {#if open && step}
   <div class="ring" style:transform={`translate(${ring.x}px, ${ring.y}px)`} style:width={`${ring.w}px`} style:height={`${ring.h}px`} aria-hidden="true"></div>
@@ -139,9 +139,10 @@
     transition: transform var(--dur-long) var(--ease-out);
     animation: in var(--dur-short) var(--ease-out) both;
   }
-  .card:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
+  /* Focus lands here only so a screen reader starts at the text. The ring
+     already marks the step. */
+  .card:focus {
+    outline: none;
   }
   @keyframes in {
     from {

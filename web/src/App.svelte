@@ -559,19 +559,38 @@
     }
   }
 
+  /** The page around an embed hands over a result by message, as ldos_export.show does in a notebook. */
+  function fromParent(): Promise<string> {
+    if (window.parent === window) throw new Error('This link only works inside the page that holds the result.');
+    return new Promise((resolve) => {
+      const hear = (ev: MessageEvent) => {
+        if (ev.source !== window.parent || ev.data?.type !== 'ldos-scope-result') return;
+        removeEventListener('message', hear);
+        resolve(String(ev.data.text));
+      };
+      addEventListener('message', hear);
+      window.parent.postMessage({ type: 'ldos-scope-ready' }, '*');
+    });
+  }
+
+  async function fetched(ref: string): Promise<string> {
+    const url = new URL(KWANT.find((k) => k.id === ref)?.url ?? ref, location.href);
+    if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https links can be opened.');
+    const res = await fetch(url, { credentials: 'omit' }).catch(() => {
+      throw new Error('The file could not be fetched. Its server has to allow other sites to read it (CORS).');
+    });
+    if (!res.ok) throw new Error(`The file could not be fetched. The server answered ${res.status}.`);
+    return res.text();
+  }
+
   let fetching = 0;
   async function openFrom(ref: string, energy: number | null = null) {
     const id = ++fetching;
     try {
-      const url = new URL(KWANT.find((k) => k.id === ref)?.url ?? ref, location.href);
-      if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https links can be opened.');
-      const res = await fetch(url, { credentials: 'omit' }).catch(() => {
-        throw new Error('The file could not be fetched. Its server has to allow other sites to read it (CORS).');
-      });
-      if (!res.ok) throw new Error(`The file could not be fetched. The server answered ${res.status}.`);
-      const r = parseResult(await res.text());
+      const r = parseResult(await (ref === 'parent' ? fromParent() : fetched(ref)));
       if (id !== fetching) return;
-      openResult(r, ref);
+      // A result handed over by the page around has no address to link to.
+      openResult(r, ref === 'parent' ? '' : ref);
       if (energy !== null) index = nearest(r.energies, energy);
     } catch (err) {
       if (id === fetching) resultError = reason(err);
@@ -869,7 +888,9 @@
       {#if failure}The solver stopped.{:else if result}Opened {result.title}.{:else if seconds !== null}Solved {total} energies.{/if}
     </p>
     {@render status('status')}
-    {#if embed}
+    {#if embed && linked === 'parent'}
+      <!-- A new tab would not have the result. -->
+    {:else if embed}
       <a class="btn link" href={`${location.pathname}?${query().replace(/&?embed=1/, '')}`} target="_blank" rel="noopener">Open full view</a>
     {:else}
       <div class="main-menu">
@@ -1392,7 +1413,9 @@
     gap: 4px 0;
     max-width: calc(100% - 200px);
     margin: 0;
-    padding: var(--space-xs) var(--space-2xs);
+    padding: var(--space-xs) 0;
+    /* Each line's first divider falls outside the card. */
+    overflow: hidden;
     border-radius: var(--radius-card);
     background: var(--color-cotton);
     box-shadow: var(--edge-stock), var(--cast-stock);
@@ -1405,8 +1428,7 @@
     gap: var(--space-xs);
     padding: 0 var(--space-sm);
     white-space: nowrap;
-  }
-  .readout div + div {
+    margin-left: -1px;
     border-left: 1px solid var(--color-rule);
   }
   .readout dt {

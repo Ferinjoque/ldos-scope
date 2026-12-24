@@ -1,10 +1,12 @@
 import base64
+import html
 import json
+import re
 
 import numpy as np
 import pytest
 
-from ldos_export import export_kwant, write_result
+from ldos_export import export_kwant, show, write_result
 
 
 def unpack(text, dtype="<f4"):
@@ -39,6 +41,19 @@ def test_plain_arrays_survive_the_file(tmp_path):
 def test_bad_arrays_are_refused(tmp_path, change):
     with pytest.raises(ValueError):
         small(tmp_path / "a.json", **change)
+
+
+def test_show_carries_the_file_and_its_text_cannot_leave_the_script(tmp_path):
+    path = tmp_path / "a.json"
+    small(path, title="</script><b>\"&amp;'Δ")
+    markup = show(path, viewer="http://localhost:1/")._repr_html_()
+    page = html.unescape(re.fullmatch(r'<iframe srcdoc="([^"]*)"[^>]*></iframe>', markup)[1])
+    assert page.count("</script>") == 1
+    assert json.loads(re.search(r"const text = (.*);\n", page)[1]) == path.read_text(encoding="utf-8")
+    assert 'src="http://localhost:1/?embed=1&amp;data=parent"' in page
+    path.write_text("{}")
+    with pytest.raises(ValueError, match="not a result file"):
+        show(path)
 
 
 def test_a_bad_call_fails_before_the_solve(tmp_path):

@@ -209,6 +209,27 @@ try {
     await p.close();
   });
 
+  await step('a page around the embed can hand it a result', async () => {
+    const p = await browser.newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.setContent(`<iframe src="${new URL('?embed=1&data=parent', base).href}" style="width:1000px;height:560px"></iframe>`);
+    await p.evaluate((text) => {
+      addEventListener('message', (ev) => {
+        if (ev.data?.type === 'ldos-scope-ready') ev.source.postMessage({ type: 'ldos-scope-result', text }, '*');
+      });
+      // The frame may have asked before this listener was there.
+      const f = document.querySelector('iframe');
+      f.src = f.src;
+    }, readFileSync('src/results/ring.json', 'utf8'));
+    const frame = await (await p.$('iframe')).contentFrame();
+    await frame.waitForFunction(() => /sites/.test(document.querySelector('.size')?.textContent ?? ''), { timeout: 15000 });
+    if (await frame.$('.bar.embed a, button[aria-label="Copy a link to this view"]')) throw new Error('a link is offered');
+    await p.close();
+    const alone = await open('?embed=1&data=parent');
+    await alone.waitForFunction(() => /inside the page/.test(document.querySelector('.notice')?.textContent ?? ''), { timeout: 10000 });
+    await alone.close();
+  });
+
   await step('no page errors', async () => {
     if (errors.length) throw new Error(errors.join(' | '));
   });

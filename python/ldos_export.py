@@ -1,11 +1,13 @@
 """Write transport results as files that open in ldos-scope.
 
 `export_kwant` solves a finalized Kwant system over a list of energies and
-saves the result. `write_result` saves arrays from any other code. The file is
-JSON, described in docs/result-format.md.
+saves the result. `write_result` saves arrays from any other code. `show` opens
+a saved result inside a notebook. The file is JSON, described in
+docs/result-format.md.
 """
 
 import base64
+import html
 import json
 
 import numpy as np
@@ -13,6 +15,7 @@ import numpy as np
 FORMAT = "ldos-scope-result"
 VERSION = 1
 MAX_SITES = 50_000
+VIEWER = "https://ferinjoque.github.io/ldos-scope/"
 LABELS = {"title", "note", "source", "curve_label", "curve_symbol", "curve_unit", "energy_unit", "length_unit", "start"}
 
 
@@ -199,3 +202,44 @@ def export_kwant(
         bands=[spectrum(k) for k in np.linspace(0, np.pi, band_points)],
         **labels,
     )
+
+
+class _View:
+    """What a notebook draws for `show`."""
+
+    def __init__(self, markup):
+        self._markup = markup
+
+    def _repr_html_(self):
+        return self._markup
+
+    def __repr__(self):
+        return "ldos-scope view, drawn in notebooks"
+
+
+def show(path, *, height=600, viewer=VIEWER):
+    """Open a saved result inside a notebook. Make it the last line of a cell.
+
+    The page comes from `viewer`, which can be your own copy of the app. The
+    result goes from the notebook to that page in your browser and is not
+    uploaded. The cell's output holds a copy of the file, so it adds the
+    file's size to the notebook.
+    """
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if json.loads(text).get("format") != FORMAT:
+        raise ValueError(f"{path} is not a result file")
+    # "<" is escaped so that no title or note can close the script.
+    data = json.dumps(text).replace("<", "\\u003c")
+    inner = f"""<!doctype html><meta charset="utf-8">
+<style>html, body {{ margin: 0; height: 100% }} iframe {{ display: block; width: 100%; height: 100%; border: 0 }}</style>
+<script>
+const text = {data};
+addEventListener("message", (ev) => {{
+  const view = document.querySelector("iframe");
+  if (ev.source === view?.contentWindow && ev.data?.type === "ldos-scope-ready")
+    ev.source.postMessage({{ type: "ldos-scope-result", text }}, "*");
+}});
+</script>
+<iframe src="{html.escape(viewer)}?embed=1&amp;data=parent" title="ldos-scope" allow="fullscreen"></iframe>"""
+    return _View(f'<iframe srcdoc="{html.escape(inner)}" title="ldos-scope" style="width: 100%; height: {int(height)}px; border: 0"></iframe>')

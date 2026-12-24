@@ -12,7 +12,7 @@ s0, sx, sy, sz = np.eye(2), np.array([[0, 1], [1, 0]]), np.array([[0, -1j], [1j,
 # Energies in units of the pairing gap.
 T, ALPHA, DELTA, ZEEMAN = 8.0, 6.0, 1.0, 2.0
 WIDTH, LENGTH, BARRIER = 3, 80, 14.0
-MU = 2 * T * (1 - np.cos(np.pi / (WIDTH + 1)))  # bottom of the lowest subband
+MU = 2 * T * (1 - np.cos(np.pi / (WIDTH + 1)))  # energy of the lowest subband at k = 0
 
 
 def make(zeeman=ZEEMAN, leads=True):

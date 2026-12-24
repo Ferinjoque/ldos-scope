@@ -35,7 +35,7 @@ if __name__ == "__main__":
         make(),
         np.linspace(0.3, 1.5, 121),
         title="Aharonov-Bohm ring",
-        note="A ring threaded by 0.3 flux quanta. Electrons take both arms and interfere at the far lead, so T(E) swings as the energy changes. Colour by current to see how the two arms share it.",
+        note="A ring threaded by 0.3 flux quanta. Electrons take both arms and interfere at the far lead. The flux shifts the phase between the arms, and T(E) swings as the wavelength changes. Colour by current to see how the two arms share it.",
         energy_unit="t",
         length_unit="a",
         start=0.9,

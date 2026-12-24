@@ -131,7 +131,8 @@ impl UnitCell {
     }
 
     /// H00 and H01 in a perpendicular field of `field` tesla, Landau gauge
-    /// A = (-B y, 0, 0). Hopping i to j carries exp(i theta) with
+    /// A = (-B y, 0, 0). The element H_ij, which takes an electron from j
+    /// to i, carries exp(i theta) with
     /// theta = -(e/hbar) B (y_i + y_j)/2 (x_j - x_i), x_j including the cell
     /// shift. Includes second-neighbour hopping when `nnn_hopping` is not 0.
     pub fn blocks_field(&self, field: f64) -> (CMat, CMat) {

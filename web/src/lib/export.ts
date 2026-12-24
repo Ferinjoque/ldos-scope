@@ -20,9 +20,9 @@ export interface Column {
 }
 
 /** One row per energy. Unsolved values are left empty. */
-export function curvesCsv(energies: Float64Array, columns: Column[], header: string[]): string {
+export function curvesCsv(energies: Float64Array, columns: Column[], header: string[], energyUnit = 'eV'): string {
   const lines = header.map((h) => `# ${h}`);
-  lines.push(['energy_eV', ...columns.map((c) => c.name)].join(','));
+  lines.push([`energy_${energyUnit}`, ...columns.map((c) => c.name)].join(','));
   for (let i = 0; i < energies.length; i++) {
     lines.push([num(energies[i]), ...columns.map((c) => num(c.values[i]))].join(','));
   }
@@ -30,13 +30,14 @@ export function curvesCsv(energies: Float64Array, columns: Column[], header: str
 }
 
 /** One row per atom: position, onsite energy and any per-atom values. */
-export function atomsCsv(positions: Float32Array, onsite: Float32Array, columns: Column[], header: string[]): string {
+export function atomsCsv(positions: Float32Array, onsite: Float32Array, columns: Column[], header: string[], units = { length: 'A', energy: 'eV', scale: 1 }): string {
   const lines = header.map((h) => `# ${h}`);
-  lines.push(['atom', 'x_A', 'y_A', 'z_A', 'onsite_eV', ...columns.map((c) => c.name)].join(','));
+  const at = (k: number) => num(positions[k] * units.scale, 3);
+  lines.push(['atom', ...['x', 'y', 'z'].map((c) => `${c}_${units.length}`), `onsite_${units.energy}`, ...columns.map((c) => c.name)].join(','));
   const n = onsite.length;
   for (let i = 0; i < n; i++) {
     lines.push(
-      [i, num(positions[3 * i], 3), num(positions[3 * i + 1], 3), num(positions[3 * i + 2], 3), num(onsite[i], 4),
+      [i, at(3 * i), at(3 * i + 1), at(3 * i + 2), num(onsite[i], 4),
         ...columns.map((c) => num(c.values[i], 8))].join(','),
     );
   }
@@ -97,6 +98,6 @@ export async function svgToPng(svg: string, width: number, height: number): Prom
 }
 
 /** A short, file-safe name for the current device. */
-export function fileStem(kind: string, energy: number): string {
-  return `ldos-scope-${kind}-${energy.toFixed(2).replace('-', 'm').replace('.', 'p')}eV`;
+export function fileStem(kind: string, energy: number, unit = 'eV'): string {
+  return `ldos-scope-${kind}-${energy.toFixed(2).replace('-', 'm').replace('.', 'p')}${unit}`;
 }

@@ -10,7 +10,7 @@
   let { label, options, value, onchange, small = false }: Props = $props();
 
   let buttons: HTMLButtonElement[] = $state([]);
-  const at = $derived(Math.max(0, options.findIndex((o) => o.value === value)));
+  const at = $derived(options.findIndex((o) => o.value === value));
 
   function key(ev: KeyboardEvent, i: number) {
     const d = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0;
@@ -23,14 +23,14 @@
 </script>
 
 <div class="groove" class:small role="radiogroup" aria-label={label} style:--count={options.length}>
-  <span class="pill" style:transform={`translateX(${at * 100}%)`} aria-hidden="true"></span>
+  {#if at >= 0}<span class="pill" style:transform={`translateX(${at * 100}%)`} aria-hidden="true"></span>{/if}
   {#each options as o, i (o.value)}
     <button
       bind:this={buttons[i]}
       type="button"
       role="radio"
       aria-checked={o.value === value}
-      tabindex={o.value === value ? 0 : -1}
+      tabindex={i === Math.max(0, at) ? 0 : -1}
       onclick={() => onchange(o.value)}
       onkeydown={(ev) => key(ev, i)}
     >

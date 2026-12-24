@@ -1,0 +1,211 @@
+// Headless test of opening solved results: node scripts/smoke-results.mjs [baseUrl] [screenshot folder]
+import puppeteer from 'puppeteer-core';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const base = process.argv[2] ?? 'http://localhost:5199/';
+const shots = process.argv[3];
+const chrome = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+let failed = 0;
+const step = async (name, fn) => {
+  try {
+    console.log(`PASS ${name}: ${(await fn()) ?? ''}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${String(e?.message ?? e).split('\n')[0]}`);
+  }
+};
+const browser = await puppeteer.launch({
+  executablePath: chrome,
+  headless: true,
+  args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+});
+const errors = [];
+const slider = '[role="slider"][aria-label="Energy"]';
+
+async function open(query, width = 1440, height = 900) {
+  const page = await browser.newPage();
+  await page.setViewport({ width, height });
+  await page.evaluateOnNewDocument(() => localStorage.setItem('ldos-scope-toured', '1'));
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|CORS policy/.test(m.text()) && errors.push(m.text()));
+  await page.goto(new URL(query, base).href, { waitUntil: 'load' });
+  return page;
+}
+const shoot = async (page, name) => {
+  if (!shots) return;
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: join(shots, `${name}.png`) });
+};
+const heading = (page, title) => page.waitForFunction((t) => document.querySelector('.result h2')?.textContent === t, { timeout: 15000 }, title);
+const text = (page, selector) => page.$eval(selector, (e) => e.textContent.replace(/\s+/g, ' ').trim());
+const click = async (page, selector, label) => {
+  for (const el of await page.$$(selector)) if ((await el.evaluate((e) => e.textContent.trim())).startsWith(label)) return el.click();
+  throw new Error(`no ${selector} reading "${label}"`);
+};
+
+try {
+  const page = await open('.');
+  await page.waitForSelector('.status[data-state=done]', { timeout: 45000 });
+
+  await step('the menu opens the Majorana wire at zero energy with G = 2', async () => {
+    await page.click('.main-menu .trigger');
+    await new Promise((r) => setTimeout(r, 400));
+    await shoot(page, 'menu');
+    await click(page, '[role=menuitem] .label', 'Majorana nanowire');
+    await heading(page, 'Majorana nanowire');
+    const t = await page.$eval(slider, (e) => e.getAttribute('aria-valuetext'));
+    if (t !== '0.00 Δ, conductance 2.00') throw new Error(t);
+    if (await page.$('button[aria-label="Remove atoms"]')) throw new Error('the scissors are still there');
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('data') === 'majorana', { timeout: 3000 });
+    await shoot(page, 'majorana');
+    return t;
+  });
+
+  await step('the energy keys move through the result', async () => {
+    await page.$eval(slider, (el) => el.focus()); // an SVG element
+    for (let i = 0; i < 2; i++) await page.keyboard.press('PageUp');
+    await shoot(page, 'majorana-gap');
+    return page.$eval(slider, (e) => e.getAttribute('aria-valuetext'));
+  });
+
+  await step('going back restores the simulator', async () => {
+    await click(page, '.result .btn', 'Back to the simulator');
+    await page.waitForFunction(
+      () => {
+        const s = document.querySelector('.status');
+        return !document.querySelector('.result') && s?.dataset.state === 'done' && s.dataset.seconds !== '0';
+      },
+      { timeout: 45000 },
+    );
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('d') === 'zigzag', { timeout: 3000 });
+    const size = await text(page, '.size');
+    if (!/1,120 atoms/.test(size)) throw new Error(size);
+    return size;
+  });
+
+  await step('choosing a device leaves a result', async () => {
+    const p = await open('?data=ring');
+    await heading(p, 'Aharonov-Bohm ring');
+    await click(p, '[role=radio]', 'Zigzag ribbon');
+    await p.waitForFunction(
+      () => !document.querySelector('.result') && /1,120 atoms/.test(document.querySelector('.size')?.textContent ?? ''),
+      { timeout: 45000 },
+    );
+    await p.close();
+  });
+
+  await step('a link restores the energy and the current view', async () => {
+    const p = await open('?data=ring&e=0.7&v=current');
+    await heading(p, 'Aharonov-Bohm ring');
+    await p.waitForSelector('.legend-line', { timeout: 3000 });
+    const e = await p.$eval(slider, (el) => Number(el.getAttribute('aria-valuenow')));
+    if (Math.abs(e - 0.7) > 1e-6) throw new Error(`energy ${e}`);
+    await shoot(p, 'ring-current');
+    await p.close();
+  });
+
+  await step('a wrong file explains itself and leaves the simulator running', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ldos-')), 'bad.json');
+    writeFileSync(file, '{"hello": 1}');
+    await (await page.$('.result-input')).uploadFile(file);
+    await page.waitForFunction(() => /not a result file/.test(document.querySelector('.notice')?.textContent ?? ''), { timeout: 5000 });
+    await shoot(page, 'bad-file');
+    await click(page, '.notice .btn', 'Close');
+  });
+
+  await step('a file from disk opens, and its address holds no link', async () => {
+    await (await page.$('.result-input')).uploadFile(resolve('src/results/ring.json'));
+    await heading(page, 'Aharonov-Bohm ring');
+    await page.waitForFunction(() => location.search === '', { timeout: 3000 });
+    if (await page.$('button[aria-label="Copy a link to this view"]')) throw new Error('copy link is offered');
+    await shoot(page, 'ring');
+  });
+
+  await step('a file dropped on the page opens', async () => {
+    const p = await open('.');
+    await p.evaluate((body) => {
+      const data = new DataTransfer();
+      data.items.add(new File([body], 'ring.json'));
+      const target = document.querySelector('.stage');
+      for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+    }, readFileSync('src/results/ring.json', 'utf8'));
+    await heading(p, 'Aharonov-Bohm ring');
+    if (await p.$('.drop')) throw new Error('the drop hint stayed');
+    await p.close();
+  });
+
+  await step('CSV exports use the units and positions of the file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ldos-'));
+    const p = await open('?data=majorana');
+    await heading(p, 'Majorana nanowire');
+    const cdp = await p.createCDPSession();
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+    const save = async (label, ending) => {
+      await click(p, '.plot-tools .trigger', 'Export');
+      await click(p, '[role=menuitem] .label', label);
+      for (let i = 0; i < 50 && !readdirSync(dir).some((f) => f.endsWith(ending)); i++) await new Promise((r) => setTimeout(r, 100));
+      const name = readdirSync(dir).find((f) => f.endsWith(ending));
+      return readFileSync(join(dir, name), 'utf8').trim().split('\n').filter((l) => !l.startsWith('#')).map((l) => l.split(','));
+    };
+    const curves = await save('Curves as CSV', '-curves.csv');
+    const atoms = await save('Atoms as CSV', '-atoms.csv');
+    await p.close();
+    if (curves[0].join() !== 'energy_Δ,G,DOS_per_Δ' || curves.length !== 122) throw new Error(`${curves[0]}, ${curves.length} rows`);
+    if (atoms[0].join() !== 'atom,x_a,y_a,z_a,onsite_Δ,LDOS_per_Δ' || atoms.length !== 247) throw new Error(`${atoms[0]}, ${atoms.length} rows`);
+    const x = atoms.slice(1).map((r) => Number(r[1]));
+    if (Math.min(...x) !== -1 || Math.max(...x) !== 80) throw new Error(`x from ${Math.min(...x)} to ${Math.max(...x)}`);
+  });
+
+  await step('a link to another site opens when that site allows it', async () => {
+    const other = createServer((req, res) => {
+      if (req.url === '/open.json') res.setHeader('Access-Control-Allow-Origin', '*');
+      res.end(readFileSync('src/results/ring.json'));
+    });
+    await new Promise((r) => other.listen(0, '127.0.0.1', r));
+    const at = `http://127.0.0.1:${other.address().port}`;
+    try {
+      const p = await open(`?data=${encodeURIComponent(`${at}/open.json`)}&e=0.5`);
+      await heading(p, 'Aharonov-Bohm ring');
+      await p.close();
+      const q = await open(`?data=${encodeURIComponent(`${at}/closed.json`)}`);
+      await q.waitForFunction(() => /CORS/.test(document.querySelector('.notice')?.textContent ?? ''), { timeout: 10000 });
+      await q.close();
+    } finally {
+      other.closeAllConnections();
+      other.close();
+    }
+  });
+
+  await step('a dead link falls back to the simulator', async () => {
+    const p = await open('?data=https://localhost:1/none.json');
+    await p.waitForFunction(() => /could not be fetched/.test(document.querySelector('.notice')?.textContent ?? ''), { timeout: 10000 });
+    await p.waitForSelector('.status[data-state=done]', { timeout: 45000 });
+    await p.close();
+  });
+
+  await step('phones have no sideways scroll', async () => {
+    const p = await open('?data=majorana', 375, 800);
+    await heading(p, 'Majorana nanowire');
+    await shoot(p, 'majorana-phone');
+    const w = await p.evaluate(() => document.documentElement.scrollWidth);
+    await p.close();
+    if (w > 375) throw new Error(`${w} px`);
+  });
+
+  await step('embed mode shows the result without the panel', async () => {
+    const p = await open('?data=majorana&embed=1');
+    await p.waitForFunction(() => /sites/.test(document.querySelector('.size')?.textContent ?? ''), { timeout: 15000 });
+    if (await p.$('.controls')) throw new Error('the panel is shown');
+    await p.close();
+  });
+
+  await step('no page errors', async () => {
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+} finally {
+  await browser.close();
+}
+process.exit(failed ? 1 : 0);

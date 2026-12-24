@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { layoutLegend } from '../legend';
+  import { nearestIndex } from '../result';
 
   interface Props {
     energies: Float64Array;
@@ -24,13 +25,17 @@
     warmLabel?: string;
     /** Bias window around the cursor, eV. 0 for none. */
     bias?: number;
+    energyUnit?: string;
+    curveLabel?: string;
+    curveSymbol?: string;
+    axisLabel?: string;
     onselect: (index: number) => void;
     svg?: SVGSVGElement;
   }
 
   let {
     energies, transmission, ghost, bands, nk, index, pins = [], spread = null, warm = null, warmLabel = '',
-    bias = 0, onselect, svg = $bindable(),
+    bias = 0, energyUnit = 'eV', curveLabel = 'Transmission', curveSymbol = 'T', axisLabel = 'T(E), channels', onselect, svg = $bindable(),
   }: Props = $props();
 
   let hoverI = $state<number | null>(null);
@@ -43,9 +48,12 @@
 
   const lo = $derived(energies[0]);
   const hi = $derived(energies[energies.length - 1]);
-  const inner = $derived(Math.max(40, width - pad.left - pad.right - pad.gap));
-  const bandsW = $derived(Math.round(inner * 0.42));
-  const tX0 = $derived(pad.left + bandsW + pad.gap);
+  // A result file may come without lead bands. The curve then takes the whole width.
+  const showBands = $derived(!bands || bands.length > 0);
+  const gap = $derived(showBands ? pad.gap : 0);
+  const inner = $derived(Math.max(40, width - pad.left - pad.right - gap));
+  const bandsW = $derived(showBands ? Math.round(inner * 0.42) : 0);
+  const tX0 = $derived(pad.left + bandsW + gap);
   const tW = $derived(inner - bandsW);
 
   const y = (e: number) => pad.top + ((hi - e) / (hi - lo)) * plotH;
@@ -131,11 +139,18 @@
     return out;
   });
 
+  /** 1, 2 or 5 times a power of ten, giving about four to nine ticks. */
+  function tickStep(span: number): number {
+    if (span > 2 && span <= 16) return span > 8 ? 2 : span > 4 ? 1 : 0.5;
+    const ten = 10 ** Math.floor(Math.log10(span / 4));
+    return [5, 2, 1].map((m) => m * ten).find((s) => span / s >= 4) ?? ten;
+  }
+
   const ticks = $derived.by(() => {
     const span = hi - lo;
-    const step = span > 8 ? 2 : span > 4 ? 1 : 0.5;
+    const step = tickStep(span);
     const out: number[] = [];
-    for (let e = Math.ceil(lo / step) * step; e <= hi + 1e-9; e += step) out.push(Math.round(e * 100) / 100);
+    for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + span * 1e-9; k++) out.push(k * step);
     return out;
   });
 
@@ -157,9 +172,7 @@
   function fromPointer(ev: PointerEvent) {
     const svg = ev.currentTarget as SVGSVGElement;
     const r = svg.getBoundingClientRect();
-    const e = hi - ((ev.clientY - r.top - pad.top) / plotH) * (hi - lo);
-    const i = Math.round(((e - lo) / (hi - lo)) * (energies.length - 1));
-    onselect(Math.min(energies.length - 1, Math.max(0, i)));
+    onselect(nearestIndex(energies, hi - ((ev.clientY - r.top - pad.top) / plotH) * (hi - lo)));
   }
 
   function down(ev: PointerEvent) {
@@ -181,8 +194,7 @@
       hoverI = null;
       return;
     }
-    const e = hi - ((yy - pad.top) / plotH) * (hi - lo);
-    hoverI = Math.min(energies.length - 1, Math.max(0, Math.round(((e - lo) / (hi - lo)) * (energies.length - 1))));
+    hoverI = nearestIndex(energies, hi - ((yy - pad.top) / plotH) * (hi - lo));
   }
   const hoverT = $derived(hoverI === null ? NaN : transmission[hoverI]);
   const legend = $derived([
@@ -223,7 +235,12 @@
     onselect(Math.min(n, Math.max(0, next)));
   }
 
-  const fmtE = (e: number) => `${e >= 0 ? '' : '−'}${Math.abs(e).toFixed(2)}`;
+  // Two decimals, or as many as it takes to tell the ticks of a narrow window apart.
+  const digits = $derived(Math.max(2, 1 - Math.floor(Math.log10(hi - lo))));
+  const fmtE = (e: number) => {
+    const s = Math.abs(e).toFixed(digits);
+    return e < 0 && Number(s) !== 0 ? `−${s}` : s;
+  };
 </script>
 
 <div class="figure" bind:clientWidth={width} bind:clientHeight={height}>
@@ -239,7 +256,7 @@
     aria-valuemin={lo}
     aria-valuemax={hi}
     aria-valuenow={energy}
-    aria-valuetext={`${fmtE(energy)} eV, transmission ${Number.isNaN(tHere) ? 'not solved yet' : tHere.toFixed(2)}`}
+    aria-valuetext={`${fmtE(energy)} ${energyUnit}, ${curveLabel.toLowerCase()} ${Number.isNaN(tHere) ? 'not solved yet' : tHere.toFixed(2)}`}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={() => (dragging = false)}
@@ -252,8 +269,8 @@
       </clipPath>
     </defs>
 
-    <text class="title" x={pad.left} y={pad.top - 12}>Lead bands</text>
-    <text class="title" x={tX0} y={pad.top - 12}>Transmission</text>
+    {#if showBands}<text class="title" x={pad.left} y={pad.top - 12}>Lead bands</text>{/if}
+    <text class="title" x={tX0} y={pad.top - 12}>{curveLabel}</text>
 
     {#each ticks as e (e)}
       <line class="grid" x1={pad.left} x2={pad.left + bandsW} y1={y(e)} y2={y(e)} />
@@ -262,18 +279,20 @@
         <text class="tick" x={pad.left - 10} y={y(e)} text-anchor="end" dominant-baseline="middle">{fmtE(e)}</text>
       {/if}
     {/each}
-    <text class="axis" x={pad.left - 10} y={pad.top - 12} text-anchor="end">E, eV</text>
+    <text class="axis" x={pad.left - 10} y={pad.top - 12} text-anchor="end">E, {energyUnit}</text>
 
     {#each tTicks as t (t)}
       <line class="grid" x1={tx(t)} x2={tx(t)} y1={pad.top} y2={pad.top + plotH} />
       <text class="tick" x={tx(t)} y={pad.top + plotH + 16} text-anchor="middle">{t}</text>
     {/each}
-    <text class="tick" x={pad.left} y={pad.top + plotH + 16}>0</text>
-    <text class="tick" x={pad.left + bandsW} y={pad.top + plotH + 16} text-anchor="end">π/a</text>
-    <text class="axis" x={pad.left + bandsW / 2} y={pad.top + plotH + 34} text-anchor="middle">Wave vector k</text>
-    <text class="axis" x={tX0 + tW / 2} y={pad.top + plotH + 34} text-anchor="middle">T(E), channels</text>
+    {#if showBands}
+      <text class="tick" x={pad.left} y={pad.top + plotH + 16}>0</text>
+      <text class="tick" x={pad.left + bandsW} y={pad.top + plotH + 16} text-anchor="end">π/a</text>
+      <text class="axis" x={pad.left + bandsW / 2} y={pad.top + plotH + 34} text-anchor="middle">Wave vector k</text>
+    {/if}
+    <text class="axis" x={tX0 + tW / 2} y={pad.top + plotH + 34} text-anchor="middle">{axisLabel}</text>
 
-    <rect class="frame" x={pad.left} y={pad.top} width={bandsW} height={plotH} />
+    {#if showBands}<rect class="frame" x={pad.left} y={pad.top} width={bandsW} height={plotH} />{/if}
     <rect class="frame" x={tX0} y={pad.top} width={tW} height={plotH} />
 
     <g clip-path="url(#plot-clip)">
@@ -320,7 +339,7 @@
       <g class="hover" transform={`translate(0 ${y(energies[hoverI]).toFixed(1)})`} aria-hidden="true">
         <line x1={tX0} x2={tX0 + tW} y1="0" y2="0" />
         <text class="hover-text" x={tX0 + 6} y="-6">
-          {fmtE(energies[hoverI])} eV{Number.isNaN(hoverT) ? '' : `, T = ${hoverT.toFixed(2)}`}
+          {fmtE(energies[hoverI])} {energyUnit}{Number.isNaN(hoverT) ? '' : `, ${curveSymbol} = ${hoverT.toFixed(2)}`}
         </text>
       </g>
     {/if}
@@ -329,7 +348,7 @@
       <line x1={pad.left - 4} x2={tX0 + tW} y1="0" y2="0" />
       {#if !Number.isNaN(tHere)}
         <circle class:stale cx={tx(tHere)} cy="0" r="3.5" />
-        <text class="t-read" class:stale x={tX0 + tW - 4} y="-7" text-anchor="end">T = {tHere.toFixed(2)}</text>
+        <text class="t-read" class:stale x={tX0 + tW - 4} y="-7" text-anchor="end">{curveSymbol} = {tHere.toFixed(2)}</text>
       {/if}
       <rect class="chip" x={0} y={-11} width={pad.left - 6} height="22" rx="5" />
       <text class="chip-text" x={(pad.left - 6) / 2} y="0" text-anchor="middle" dominant-baseline="central">{fmtE(energy)}</text>

@@ -1,0 +1,98 @@
+import base64
+import json
+
+import numpy as np
+import pytest
+
+from ldos_export import export_kwant, write_result
+
+
+def unpack(text, dtype="<f4"):
+    return np.frombuffer(base64.b64decode(text), dtype)
+
+
+def small(path, **change):
+    args = dict(positions=[[0, 0], [1, 0]], energies=[0, 1], curve=[0, 1], ldos=[[1, 2], [3, 4]], bonds=[[0, 1]])
+    write_result(path, **{**args, **change})
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_plain_arrays_survive_the_file(tmp_path):
+    d = small(tmp_path / "a.json", title="Δ wire")
+    assert d["title"] == "Δ wire"
+    assert unpack(d["ldos"]).tolist() == [1, 2, 3, 4]
+    assert unpack(d["positions"]).tolist() == [0, 0, 0, 1, 0, 0]
+    assert unpack(d["bonds"], "<u4").tolist() == [0, 1]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"energies": [1, 0]},
+        {"ldos": [[1, 2]]},
+        {"curve": [0, float("nan")]},
+        {"bonds": [[0, 2]]},
+        {"current": [[1, 2], [3, 4]]},
+        {"channels": [[1]]},
+    ],
+)
+def test_bad_arrays_are_refused(tmp_path, change):
+    with pytest.raises(ValueError):
+        small(tmp_path / "a.json", **change)
+
+
+def zigzag(kwant, chains, cells, t=-2.7, barrier=0.0):
+    lat = kwant.lattice.honeycomb(1, norbs=1)
+    inside = lambda p: 0.5 < p[1] < chains * 3**0.5 / 2 + 0.1
+    start = (0, 1 / 3**0.5)
+    lead = kwant.Builder(kwant.TranslationalSymmetry((-1, 0)))
+    lead[lat.shape(inside, start)] = 0
+    lead[lat.neighbors()] = t
+    s = kwant.Builder()
+    s[lat.shape(lambda p: -0.1 < p[0] < cells - 0.4 and inside(p), start)] = (
+        lambda site: barrier if cells / 3 < site.pos[0] < 2 * cells / 3 else 0
+    )
+    s[lat.neighbors()] = t
+    s.attach_lead(lead)
+    s.attach_lead(lead.reversed())
+    return s.finalized()
+
+
+def test_kwant_ribbon(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    f = zigzag(kwant, 6, 20, barrier=0.4)
+    energies = [0.5, 1.5, 2.5, 20.0]  # the last lies outside the band
+    export_kwant(tmp_path / "r.json", f, energies)
+    d = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
+    n = len(f.sites)
+    ldos = unpack(d["ldos"]).reshape(4, n)
+    pairs = unpack(d["bonds"], "<u4").reshape(-1, 2)
+    flow = unpack(d["current"]).reshape(4, len(pairs))
+    x = unpack(d["positions"]).reshape(n, 3)[:, 0]
+    for k, e in enumerate(energies):
+        t = kwant.smatrix(f, e).transmission(1, 0)
+        assert d["curve"][k] == pytest.approx(t, abs=1e-9)
+        assert sum(d["channels"][k]) == pytest.approx(t, abs=1e-9)
+        np.testing.assert_allclose(ldos[k], kwant.ldos(f, e), atol=1e-5)
+        for cut in (4.3, 10.3, 16.3):
+            across = (x[pairs[:, 0]] - cut) * (x[pairs[:, 1]] - cut) < 0
+            sign = np.where(x[pairs[:, 0]] < x[pairs[:, 1]], 1, -1)
+            assert (flow[k] * sign)[across].sum() == pytest.approx(t, abs=1e-4)
+
+
+def test_kwant_orbitals_are_summed_per_site(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    lat = kwant.lattice.chain(norbs=2)
+    s = kwant.Builder()
+    s[(lat(i) for i in range(5))] = np.diag([0.0, 0.3])
+    s[lat.neighbors()] = -np.eye(2)
+    lead = kwant.Builder(kwant.TranslationalSymmetry((-1,)))
+    lead[lat(0)] = np.diag([0.0, 0.3])
+    lead[lat.neighbors()] = -np.eye(2)
+    s.attach_lead(lead)
+    s.attach_lead(lead.reversed())
+    f = s.finalized()
+    export_kwant(tmp_path / "r.json", f, [0.1, 0.2])
+    d = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
+    want = kwant.ldos(f, 0.1).reshape(5, 2).sum(axis=1)
+    np.testing.assert_allclose(unpack(d["ldos"]).reshape(2, 5)[0], want, rtol=1e-5)

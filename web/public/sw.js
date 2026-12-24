@@ -31,6 +31,9 @@ self.addEventListener('fetch', (ev) => {
     return;
   }
 
+  // Result files opened with ?data= have no hash and may be replaced, so they skip the cache.
+  if (same && url.pathname.endsWith('.json') && !url.pathname.includes('/assets/')) return;
+
   // Assets carry a content hash in their name, so the cached copy is always right.
   ev.respondWith(
     caches.match(req).then(

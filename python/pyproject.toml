@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ldos-export"
+version = "0.1.0"
+description = "Write quantum transport results, from Kwant or plain arrays, as files that ldos-scope opens"
+requires-python = ">=3.9"
+license = "MIT"
+dependencies = ["numpy"]
+
+[tool.setuptools]
+py-modules = ["ldos_export"]

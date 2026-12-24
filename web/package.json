@@ -12,6 +12,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:results": "node scripts/smoke-results.mjs",
     "bench": "node scripts/bench.mjs",
     "brand": "node scripts/brand.mjs"
   },

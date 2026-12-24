@@ -83,6 +83,14 @@ export class SolverPool {
     }
   }
 
+  /** Drops the current device. Answers still on their way are ignored. */
+  stop() {
+    this.job += 1;
+    this.queue = [];
+    this.urgent = null;
+    this.listener = null;
+  }
+
   /**
    * Queues transmission-only sweeps for extra disorder samples, after the
    * main sweep. Replaces any samples still waiting.

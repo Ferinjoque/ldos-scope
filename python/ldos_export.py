@@ -1,0 +1,178 @@
+"""Write transport results as files that open in ldos-scope.
+
+`export_kwant` solves a finalized Kwant system over a list of energies and
+saves the result. `write_result` saves arrays from any other code. The file is
+JSON, described in docs/result-format.md.
+"""
+
+import base64
+import json
+
+import numpy as np
+
+FORMAT = "ldos-scope-result"
+VERSION = 1
+
+
+def _pack(array, dtype):
+    return base64.b64encode(np.ascontiguousarray(array, dtype=dtype).tobytes()).decode("ascii")
+
+
+def write_result(
+    path,
+    *,
+    positions,
+    energies,
+    curve,
+    ldos,
+    bonds=(),
+    current=None,
+    channels=None,
+    onsite=None,
+    bands=None,
+    title="Untitled result",
+    note="",
+    source="",
+    curve_label="Transmission",
+    curve_symbol="T",
+    energy_unit="eV",
+    length_unit="Å",
+    start=None,
+):
+    """Save a result for ldos-scope.
+
+    positions  (sites, 1 to 3) coordinates
+    energies   (energies,) strictly increasing
+    curve      (energies,) the quantity plotted against energy
+    ldos       (energies, sites) states per energy unit
+    bonds      (bonds, 2) site pairs, drawn as lines
+    current    (energies, bonds) positive from the first site to the second
+    channels   one list of transmission eigenvalues per energy
+    onsite     (sites,)
+    bands      (k points, bands) lead energies at even steps of k from 0 to pi
+    start      energy selected when the file opens
+    """
+    pos = np.asarray(positions, dtype=float)
+    if pos.ndim != 2 or not 1 <= pos.shape[1] <= 3 or len(pos) == 0:
+        raise ValueError("positions must have shape (sites, 1 to 3)")
+    pos = np.pad(pos, ((0, 0), (0, 3 - pos.shape[1])))
+    n = len(pos)
+    e = np.asarray(energies, dtype=float)
+    if e.ndim != 1 or len(e) < 2 or not np.all(np.diff(e) > 0):
+        raise ValueError("energies must be at least two increasing values")
+    pairs = np.asarray(bonds, dtype=int).reshape(-1, 2)
+    if len(pairs) and (pairs.min() < 0 or pairs.max() >= n):
+        raise ValueError("bonds refer to sites that do not exist")
+
+    def checked(name, value, shape):
+        a = np.asarray(value, dtype=float)
+        if a.shape != shape:
+            raise ValueError(f"{name} must have shape {shape}, got {a.shape}")
+        if not np.all(np.isfinite(a)):
+            raise ValueError(f"{name} has values that are not finite")
+        return a
+
+    checked("positions", pos, (n, 3))
+    out = {
+        "format": FORMAT,
+        "version": VERSION,
+        "title": title,
+        "note": note,
+        "source": source,
+        "energyUnit": energy_unit,
+        "lengthUnit": length_unit,
+        "curveLabel": curve_label,
+        "curveSymbol": curve_symbol,
+        "energies": e.tolist(),
+        "curve": checked("curve", curve, (len(e),)).tolist(),
+        "positions": _pack(pos, "<f4"),
+        "bonds": _pack(pairs, "<u4"),
+        "ldos": _pack(checked("ldos", ldos, (len(e), n)), "<f4"),
+    }
+    if start is not None:
+        out["start"] = float(start)
+    if onsite is not None:
+        out["onsite"] = _pack(checked("onsite", onsite, (n,)), "<f4")
+    if current is not None:
+        out["current"] = _pack(checked("current", current, (len(e), len(pairs))), "<f4")
+    if channels is not None:
+        if len(channels) != len(e):
+            raise ValueError("channels must have one list per energy")
+        out["channels"] = [[float(t) for t in row] for row in channels]
+    if bands is not None:
+        b = np.asarray(bands, dtype=float)
+        if b.ndim != 2 or len(b) < 2:
+            raise ValueError("bands must have shape (k points, bands)")
+        out["bands"] = {"nk": len(b), "values": _pack(checked("bands", b, b.shape), "<f4")}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def export_kwant(
+    path,
+    syst,
+    energies,
+    *,
+    params=None,
+    lead_in=0,
+    lead_out=1,
+    curve=None,
+    currents=True,
+    band_points=81,
+    **labels,
+):
+    """Solve a finalized Kwant system at each energy and save the result.
+
+    The curve is the transmission from `lead_in` to `lead_out`, or
+    `curve(smatrix)` when a function is given. The LDOS sums the scattering
+    states of every lead over the orbitals of each site, so it leaves out bound
+    states that no lead reaches. Bond currents come from the states of
+    `lead_in`; turn them off for superconductors, where charge current is not
+    conserved. `labels` go to `write_result`.
+    """
+    import kwant
+
+    n = syst.graph.num_nodes
+    pairs = [(i, j) for i, j in syst.graph if i < j]
+    blocks = [np.atleast_2d(syst.hamiltonian(i, i, params=params)) for i in range(n)]
+    offsets = np.cumsum([0] + [len(b) for b in blocks])[:-1]
+    # Kwant reads a hopping (a, b) as going from b to a.
+    operator = None
+    if currents and pairs:
+        operator = kwant.operator.Current(syst, where=[(j, i) for i, j in pairs])
+        operator = operator.bind(params=params)
+
+    values, ldos, flow, channels = [], [], [], []
+    for energy in energies:
+        s = kwant.smatrix(syst, energy, params=params)
+        if curve is None:
+            values.append(s.transmission(lead_out, lead_in))
+            t = s.submatrix(lead_out, lead_in)
+            channels.append(np.linalg.svd(t, compute_uv=False) ** 2 if t.size else [])
+        else:
+            values.append(curve(s))
+        states = kwant.wave_function(syst, energy, params=params)
+        density = np.zeros(n)
+        for lead in range(len(syst.leads)):
+            psi = states(lead)
+            if len(psi):
+                density += np.add.reduceat((np.abs(psi) ** 2).sum(axis=0), offsets)
+        ldos.append(density / (2 * np.pi))
+        if operator is not None:
+            flow.append(sum((operator(p) for p in states(lead_in)), np.zeros(len(pairs))))
+
+    spectrum = kwant.physics.Bands(syst.leads[lead_in], params=params)
+    labels.setdefault("source", f"Kwant {kwant.__version__}")
+    write_result(
+        path,
+        positions=[syst.pos(i) for i in range(n)],
+        energies=energies,
+        curve=values,
+        ldos=ldos,
+        bonds=pairs,
+        current=flow if operator is not None else None,
+        channels=channels if curve is None else None,
+        onsite=[np.trace(b).real / len(b) for b in blocks],
+        bands=[spectrum(k) for k in np.linspace(0, np.pi, band_points)],
+        **labels,
+    )

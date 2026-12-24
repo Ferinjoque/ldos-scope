@@ -19,6 +19,8 @@ function siteUrl(url: string): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
+  // Relative paths, so the build runs from any folder of a host.
+  base: './',
   plugins: [svelte(), siteUrl(loadEnv(mode, '.', 'VITE_').VITE_SITE_URL ?? '')],
   worker: { format: 'es' },
   build: { target: 'es2022' },

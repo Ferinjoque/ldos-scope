@@ -49,13 +49,18 @@ pip install "git+https://github.com/Ferinjoque/ldos-scope#subdirectory=python"
 
 ```python
 import numpy as np
-from ldos_export import export_kwant
+from ldos_export import export_kwant, show
 
 export_kwant("ring.json", syst.finalized(), np.linspace(0.3, 1.5, 121),
              title="My ring", energy_unit="t", length_unit="a")
+show("ring.json")  # opens it inside a notebook
 ```
 
-Drop the file on the page, or choose **Open a result file** in the menu. It is read in your browser and never uploaded. If you host the file somewhere that allows cross-origin requests, `?data=https://example.edu/ring.json` opens it from a link, and `&embed=1` makes that link fit an iframe.
+![The viewer inside a JupyterLab notebook. A quantum dot between two barriers, at the energy where its transmission peaks, has its density gathered in one patch in the middle.](docs/media/notebook.png)
+
+The [quantum dot tutorial](python/examples/quantum_dot.ipynb) is a notebook that builds a small device in Kwant and reads its resonances this way. `show` loads the page from the web and hands it your result inside the browser.
+
+Without a notebook, drop the file on the page, or choose **Open a result file** in the menu. It is read in your browser and never uploaded. If you host the file somewhere that allows cross-origin requests, `?data=https://example.edu/ring.json` opens it from a link, and `&embed=1` makes that link fit an iframe.
 
 Set `OMP_NUM_THREADS=1` before you run the export. Devices this small lose time to extra threads. The Majorana example ran over 100 times slower with four of them, on an 8-core laptop under WSL.
 
@@ -153,7 +158,7 @@ point = sim.solve(0.4)                 # dict with transmission, dos, ldos and c
 detail = sim.detail(0.4, channel=0)    # bond currents and one channel's density
 ```
 
-The exporter has its own tests in `python/tests`, which check its transmission, LDOS and currents against Kwant's own functions. `pnpm smoke:results` opens results in a headless browser.
+The exporter has its own tests in `python/tests`, which check its transmission, LDOS and currents against Kwant's own functions and run the tutorial. `pnpm smoke:results` opens results in a headless browser.
 
 ## Layout
 

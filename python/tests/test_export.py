@@ -2,6 +2,7 @@ import base64
 import html
 import json
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -54,6 +55,49 @@ def test_show_carries_the_file_and_its_text_cannot_leave_the_script(tmp_path):
     path.write_text("{}")
     with pytest.raises(ValueError, match="not a result file"):
         show(path)
+
+
+def test_the_tutorial_runs_and_its_text_is_true(tmp_path, monkeypatch):
+    pytest.importorskip("kwant")
+    notebook = Path(__file__).parents[1] / "examples" / "quantum_dot.ipynb"
+    monkeypatch.chdir(tmp_path)
+    names = {}
+    for cell in json.loads(notebook.read_text(encoding="utf-8"))["cells"]:
+        if cell["cell_type"] == "code":
+            exec("".join(cell["source"]), names)
+
+    def result(name):
+        d = json.loads(Path(name).read_text(encoding="utf-8"))
+        e, t = np.array(d["energies"]), np.array(d["curve"])
+        along = unpack(d["ldos"]).reshape(len(e), -1)
+        x = unpack(d["positions"]).reshape(-1, 3)[:, 0]
+        return e, t, np.array([along[:, x == v].sum(axis=1) for v in np.unique(x)]).T
+
+    def peaks(v):
+        return [i for i in range(1, len(v) - 1) if v[i - 1] < v[i] >= v[i + 1]]
+
+    e, t, density = result("dot.json")
+    first, second = peaks(t)
+    assert np.allclose(e[[first, second]], [0.132, 0.23], atol=1e-6)
+    assert t[first] > 0.98 and t[second] > 0.98
+    # One patch between the barriers at the first level, two at the second.
+    inside = slice(13, 28)
+    assert len(peaks(density[first][inside])) == 1
+    assert len(peaks(density[second][inside])) == 2
+    middle = (first + second) // 2
+    assert t[middle] < 0.02
+    assert density[middle][inside].max() < 0.1 * density[middle].max()
+
+    alone = names["kwant"].smatrix(names["dot"], 0.132, params=dict(left=0.3, right=0))
+    assert abs(alone.transmission(1, 0) - 0.1) < 0.01
+
+    e, t, _ = result("uneven.json")
+    assert len(peaks(t)) == 2 and t.max() < 0.8
+
+    e, t, density = result("chain.json")
+    k = np.arccos(-e / 2)
+    assert np.allclose(t, 4 * np.sin(k) ** 2 / (4 * np.sin(k) ** 2 + 1))
+    assert density.min() > 0
 
 
 def test_a_bad_call_fails_before_the_solve(tmp_path):

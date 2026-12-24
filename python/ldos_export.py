@@ -12,10 +12,19 @@ import numpy as np
 
 FORMAT = "ldos-scope-result"
 VERSION = 1
+MAX_SITES = 50_000
+LABELS = {"title", "note", "source", "curve_label", "curve_symbol", "curve_unit", "energy_unit", "length_unit", "start"}
 
 
 def _pack(array, dtype):
     return base64.b64encode(np.ascontiguousarray(array, dtype=dtype).tobytes()).decode("ascii")
+
+
+def _energies(values):
+    e = np.asarray(values, dtype=float)
+    if e.ndim != 1 or not 2 <= len(e) <= 5000 or not np.all(np.diff(e) > 0):
+        raise ValueError("energies must be 2 to 5,000 increasing values")
+    return e
 
 
 def write_result(
@@ -58,9 +67,9 @@ def write_result(
         raise ValueError("positions must have shape (sites, 1 to 3)")
     pos = np.pad(pos, ((0, 0), (0, 3 - pos.shape[1])))
     n = len(pos)
-    e = np.asarray(energies, dtype=float)
-    if e.ndim != 1 or len(e) < 2 or not np.all(np.diff(e) > 0):
-        raise ValueError("energies must be at least two increasing values")
+    if n > MAX_SITES:
+        raise ValueError(f"{n:,} sites, more than the {MAX_SITES:,} the page draws")
+    e = _energies(energies)
     pairs = np.asarray(bonds, dtype=int).reshape(-1, 2)
     if len(pairs) and (pairs.min() < 0 or pairs.max() >= n):
         raise ValueError("bonds refer to sites that do not exist")
@@ -134,7 +143,19 @@ def export_kwant(
     """
     import kwant
 
+    # A sweep can take hours, so what would fail at the end is checked first.
+    if not hasattr(syst, "graph"):
+        raise TypeError("export_kwant needs a finalized system. Pass syst.finalized().")
+    energies = _energies(energies)
+    unknown = set(labels) - LABELS
+    if unknown:
+        raise TypeError(f"unknown argument: {', '.join(sorted(unknown))}")
     n = syst.graph.num_nodes
+    if n > MAX_SITES:
+        raise ValueError(f"the system has {n:,} sites, more than the {MAX_SITES:,} the page draws")
+    for lead in (lead_in, lead_out):
+        if not 0 <= lead < len(syst.leads):
+            raise ValueError(f"there is no lead {lead}, the system has {len(syst.leads)}")
     pairs = [(i, j) for i, j in syst.graph if i < j]
     blocks = [np.atleast_2d(syst.hamiltonian(i, i, params=params)) for i in range(n)]
     offsets = np.cumsum([0] + [len(b) for b in blocks])[:-1]

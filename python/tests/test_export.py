@@ -41,6 +41,24 @@ def test_bad_arrays_are_refused(tmp_path, change):
         small(tmp_path / "a.json", **change)
 
 
+def test_a_bad_call_fails_before_the_solve(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    syst = zigzag(kwant, 4, 4)
+    path = tmp_path / "a.json"
+    kwant_smatrix, kwant.smatrix = kwant.smatrix, None
+    try:
+        with pytest.raises(TypeError, match="finalized"):
+            export_kwant(path, kwant.Builder(), [0, 1])
+        with pytest.raises(TypeError, match="titel"):
+            export_kwant(path, syst, [0, 1], titel="x")
+        with pytest.raises(ValueError, match="increasing"):
+            export_kwant(path, syst, [1, 0])
+        with pytest.raises(ValueError, match="no lead 2"):
+            export_kwant(path, syst, [0, 1], lead_out=2)
+    finally:
+        kwant.smatrix = kwant_smatrix
+
+
 def zigzag(kwant, chains, cells, t=-2.7, barrier=0.0):
     lat = kwant.lattice.honeycomb(1, norbs=1)
     inside = lambda p: 0.5 < p[1] < chains * 3**0.5 / 2 + 0.1

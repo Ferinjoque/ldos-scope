@@ -88,3 +88,14 @@ export function colourScale(values: ArrayLike<number> & object, vacancies: Array
   scales.set(values, max);
   return max;
 }
+
+/**
+ * One top for every energy of a result, the largest of their own. At an exact
+ * band edge the density diverges and would leave every other energy blank, so
+ * energies over 100 times the median one are left out.
+ */
+export function sharedScale(tops: number[]): number {
+  const lit = tops.filter((t) => t > 0).sort((a, b) => a - b);
+  const limit = 100 * (lit[Math.floor((lit.length - 1) / 2)] ?? 0);
+  return lit.filter((t) => t <= limit).at(-1) ?? 0;
+}

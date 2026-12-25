@@ -98,7 +98,8 @@ export function fano(channels: ArrayLike<number>): number {
     a += channels[i] * (1 - channels[i]);
     b += channels[i];
   }
-  return b > 0 ? a / b : NaN;
+  // Rounding can put an open channel a hair above 1.
+  return b > 0 ? Math.max(0, a / b) : NaN;
 }
 
 /** Whether the lead has a band at energy e. `bands` is nk rows of energies, as drawn. */

@@ -15,7 +15,7 @@
     MEASURE_DEFAULTS, PRESETS, defaults, energyGrid, coarseToFine, solverConfig, toQuery, fromQuery, clamp, clampMeasure, sameShape,
     type Kind, type Measure, type Params,
   } from './lib/device';
-  import { colourScale } from './lib/colormap';
+  import { colourScale, sharedScale } from './lib/colormap';
   import { conductance, current as currentAt, smeared, fano, leadOpen, localisation, Ensemble, resample } from './lib/physics';
   import { figure } from './lib/figure';
   import { EXAMPLES, exampleState, type Example, type View } from './lib/examples';
@@ -133,12 +133,12 @@
   // ink while the bulk stays light; a uniform spread lands mid-scale.
   // An opened result can hold one scale for all its energies, so a state that
   // fades with energy looks fainter. The energy the file opens at sets it, or
-  // the densest energy when the file names none.
+  // the densest energy off a band edge when the file names none.
   const sharedMax = $derived.by(() => {
     if (!result) return 0;
     const { ldos, start, geometry: g } = result;
     const at = start === null ? 0 : colourScale(ldos[nearest(result.energies, start)], g.vacancies);
-    return at || ldos.reduce((m, l) => Math.max(m, colourScale(l, g.vacancies)), 0);
+    return at || sharedScale(ldos.map((l) => colourScale(l, g.vacancies)));
   });
   const scaleMax = $derived(!values || !geometry ? 0 : result && scaling === 'shared' ? sharedMax : colourScale(values, geometry.vacancies));
   const brightest = $derived.by(() => {

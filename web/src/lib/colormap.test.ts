@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LUT_LINEAR, colourScale, cssGradient } from './colormap';
+import { LUT_LINEAR, colourScale, sharedScale, cssGradient } from './colormap';
 
 describe('LUT_LINEAR', () => {
   it('has 256 rgb entries in [0, 1]', () => {
@@ -74,5 +74,20 @@ describe('colourScale', () => {
     const first = colourScale(values, vac);
     values[0] = 100; // mutating is not how the app uses it; the cache shows
     expect(colourScale(values, vac)).toBe(first);
+  });
+});
+
+describe('sharedScale', () => {
+  it('takes the densest energy', () => {
+    expect(sharedScale([0, 0.04, 0.11, 0.07])).toBe(0.11);
+    expect(sharedScale([0.01, 0.01, 0.5])).toBe(0.5); // a sharp resonance counts
+  });
+  it('is not set by an energy on a band edge', () => {
+    expect(sharedScale([0, 0.04, 0.11, 0.07, 9.6e5])).toBe(0.11);
+    expect(sharedScale([0.04, 9.6e5])).toBe(0.04);
+  });
+  it('is 0 for a result with no states', () => {
+    expect(sharedScale([0, 0])).toBe(0);
+    expect(sharedScale([])).toBe(0);
   });
 });

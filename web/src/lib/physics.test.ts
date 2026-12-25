@@ -42,6 +42,7 @@ describe('thermal readouts', () => {
 describe('noise and averaging', () => {
   it('fano factor', () => {
     expect(fano([1, 1])).toBe(0);
+    expect(fano([1 + 1e-12, 1])).toBe(0);
     expect(fano([0.5])).toBeCloseTo(0.5);
     expect(fano([])).toBeNaN();
   });

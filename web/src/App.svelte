@@ -1273,7 +1273,8 @@
       results are checked against <a href="https://kwant-project.org" target="_blank" rel="noopener">Kwant</a>.
     </p>
     <p>
-      Everything runs in this tab. Your devices and files are never uploaded.
+      Everything runs in this tab. Your devices and files are never uploaded. The fonts load from
+      Google and Fontshare.
     </p>
     {#if !touch.current}
       <dl class="keys">
@@ -1283,7 +1284,7 @@
         <div><dt><kbd>Esc</kbd></dt><dd>Stop removing atoms</dd></div>
       </dl>
     {/if}
-    <p class="credit">By Fernando Injoque. Open source under the <a href="https://github.com/Ferinjoque/ldos-scope" target="_blank" rel="noopener">MIT License</a>.</p>
+    <p class="credit">By Fernando Injoque. Open source under the <a href="https://github.com/Ferinjoque/ldos-scope" target="_blank" rel="noopener">MIT License</a>, with the <a href="./licenses.txt" target="_blank" rel="noopener">licences of the libraries inside</a>.</p>
     <form method="dialog"><button class="btn">Close</button></form>
   </dialog>
 {/if}

@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { licenses } from './scripts/licenses.mjs';
 
 /**
  * Share tags need the address the page is hosted at, which only whoever
@@ -29,10 +30,41 @@ function precache(): Plugin {
   };
 }
 
+/** The notices that the licences of the bundled libraries ask for. */
+function notices(): Plugin {
+  return {
+    name: 'notices',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      const ids = Object.values(bundle).flatMap((f) => (f.type === 'chunk' ? Object.keys(f.modules) : []));
+      this.emitFile({ type: 'asset', fileName: 'licenses.txt', source: licenses(ids) });
+    },
+  };
+}
+
+/** What the built page may load. Results can come from any address, so fetches stay open. */
+const POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline' https://api.fontshare.com https://fonts.googleapis.com",
+  "font-src https://cdn.fontshare.com https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  'connect-src http: https:',
+  "object-src 'none'",
+  "base-uri 'none'",
+].join('; ');
+function policy(): Plugin {
+  return {
+    name: 'policy',
+    apply: 'build',
+    transformIndexHtml: (html) => html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${POLICY}" />`),
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   // Relative paths, so the build runs from any folder of a host.
   base: './',
-  plugins: [svelte(), siteUrl(loadEnv(mode, '.', 'VITE_').VITE_SITE_URL ?? ''), precache()],
+  plugins: [svelte(), siteUrl(loadEnv(mode, '.', 'VITE_').VITE_SITE_URL ?? ''), precache(), notices(), policy()],
   worker: { format: 'es' },
   build: { target: 'es2022' },
 }));

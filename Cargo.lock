@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "negf-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "faer",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "negf-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "negf-core",
  "pyo3",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "negf-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "negf-core",
  "serde",

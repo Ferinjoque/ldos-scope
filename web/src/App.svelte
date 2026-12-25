@@ -97,6 +97,8 @@
   let staged: { id: number; geometry: Geometry; grid: Float64Array; at: number } | null = null;
 
   const preset = $derived(PRESETS[params.kind]);
+  /** A solved file can have its leads anywhere, so only the simulator's is called left. */
+  const source = $derived(result ? 'incoming' : 'left');
   const flat = $derived(result ? result.flat : params.kind !== 'wire');
   const unit = $derived(result?.energyUnit ?? 'eV');
   const lengthUnit = $derived(result?.lengthUnit ?? 'Å');
@@ -816,7 +818,7 @@
     ...(!result ? [{ value: 'channel' as const, label: 'Channels' }] : []),
   ]);
   const viewLabel = $derived(
-    view === 'current' ? 'arrows showing the current from the left lead' : view === 'channel' ? `coloured by transmission channel ${channel + 1}` : 'coloured by local density of states',
+    view === 'current' ? `arrows showing the current from the ${source} lead` : view === 'channel' ? `coloured by transmission channel ${channel + 1}` : 'coloured by local density of states',
   );
   const exampleItems = [
     ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Solved here' })),
@@ -1038,7 +1040,7 @@
       {#if view === 'current'}
         <p class="legend-line" title="The size of an arrow is its share of the largest current">
           <svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><path d="M2 6h14M12 2l6 4-6 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          Current from the left lead
+          Current from the {source} lead
         </p>
       {:else}
         <ColorBar max={scaleMax || 1} over={!!values && readPeak > scaleMax * 1.005} name={view === 'channel' ? `Channel ${channel + 1}, |ψ|²` : `LDOS, states/${unit}`} />

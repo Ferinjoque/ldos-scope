@@ -9,6 +9,8 @@ See where the electrons are. ldos-scope opens your [Kwant](https://kwant-project
 
 **[Open the app](https://ferinjoque.github.io/ldos-scope/)** or go straight to the [Majorana nanowire](https://ferinjoque.github.io/ldos-scope/?data=majorana) below and the [Aharonov-Bohm ring](https://ferinjoque.github.io/ldos-scope/?data=ring).
 
+**[Build a device in Kwant](https://ferinjoque.github.io/ldos-scope/try/)** without installing anything. It opens a notebook that runs Kwant inside your browser and shows each result in the viewer.
+
 ![A superconducting nanowire solved with Kwant. As the energy cursor crosses zero, the conductance climbs to 2e²/h and the density of states gathers at the two ends of the wire.](docs/media/majorana.gif)
 
 It also has a solver of its own for graphene ribbons and nanowires, so a class can change a device and watch its transmission respond.
@@ -58,7 +60,7 @@ show("ring.json")  # opens it inside a notebook
 
 ![The viewer inside a JupyterLab notebook. A quantum dot between two barriers, at the energy where its transmission peaks, has its density gathered in one patch in the middle.](docs/media/notebook.png)
 
-The [quantum dot tutorial](python/examples/quantum_dot.ipynb) is a notebook that builds a small device in Kwant and reads its resonances this way. `show` loads the page from the web and hands it your result inside the browser.
+The [quantum dot tutorial](python/examples/quantum_dot.ipynb) is a notebook that builds a small device in Kwant and reads its resonances this way. You can [run it in your browser](https://ferinjoque.github.io/ldos-scope/try/), where Kwant is compiled to WebAssembly. Loading it and running every cell takes under a minute, and Kwant there uses SciPy's solver, which is slower than an installed copy on large devices. `show` loads the page from the web and hands it your result inside the browser.
 
 Without a notebook, drop the file on the page, or choose **Open a result file** in the menu. It is read in your browser and never uploaded. If you host the file somewhere that allows cross-origin requests, `?data=https://example.edu/ring.json` opens it from a link, and `&embed=1` makes that link fit an iframe.
 
@@ -162,7 +164,7 @@ The exporter has its own tests in `python/tests`, which check its transmission, 
 
 ## Layout
 
-`crates/negf-core` holds the lattices, potentials, lead self-energies, the recursive Green's function solver and the lead bands. `crates/negf-wasm` exposes it to JavaScript as a `Simulation` class, and `crates/negf-py` does the same for Python. `python` holds the exporter for Kwant and other codes. `web` is the app, built with Vite, Svelte 5 and three.js.
+`crates/negf-core` holds the lattices, potentials, lead self-energies, the recursive Green's function solver and the lead bands. `crates/negf-wasm` exposes it to JavaScript as a `Simulation` class, and `crates/negf-py` does the same for Python. `python` holds the exporter for Kwant and other codes. `try` builds the notebook page with [JupyterLite](https://github.com/jupyterlite/jupyterlite) and the Kwant package from [emscripten-forge](https://github.com/emscripten-forge/recipes). `web` is the app, built with Vite, Svelte 5 and three.js.
 
 ## Roadmap
 

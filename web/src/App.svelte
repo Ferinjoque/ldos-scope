@@ -30,6 +30,9 @@
     { id: 'ring', label: 'Aharonov-Bohm ring', url: ringUrl },
   ];
 
+  /** A notebook page with Kwant compiled for the browser. Only the public site hosts it. */
+  const TRY = 'https://ferinjoque.github.io/ldos-scope/try/';
+
   // three.js is the heaviest part of the page, so the atom view loads after
   // the plots and controls are already on screen.
   const viewportModule = import('./lib/components/Viewport.svelte');
@@ -716,6 +719,7 @@
     ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Examples' })),
     ...KWANT.map((k) => ({ id: k.id, label: k.label, group: 'Solved with Kwant' })),
     { id: 'open', label: 'Open a result file', detail: 'From Kwant or any other code. You can also drop it on the page.', group: 'Your own results' },
+    { id: 'try', label: 'Build one in Kwant', detail: 'A notebook that runs Kwant in your browser, with nothing to install.', group: 'Your own results' },
     { id: 'intro', label: 'Introduction', group: 'Help' },
     { id: 'tour', label: 'Take the tour', group: 'Help' },
     { id: 'about', label: 'About', group: 'Help' },
@@ -723,6 +727,10 @@
   let touring = $state(false);
   let about: HTMLDialogElement | undefined = $state();
   function fromMenu(id: string) {
+    if (id === 'try') {
+      window.open(TRY, '_blank', 'noopener');
+      return;
+    }
     // Both talk about the settings, which a result or an example covers.
     if (id === 'intro' || id === 'tour') {
       if (result) closeResult();

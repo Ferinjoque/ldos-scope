@@ -230,6 +230,17 @@ try {
     await alone.close();
   });
 
+  await step('the menu leads to the notebook page', async () => {
+    const p = await open('.');
+    await p.evaluate(() => (window.open = (url) => (window.went = url)));
+    await p.click('.main-menu .trigger');
+    await new Promise((r) => setTimeout(r, 400));
+    await click(p, '[role=menuitem] .label', 'Build one in Kwant');
+    const went = await p.evaluate(() => window.went);
+    await p.close();
+    if (!went?.endsWith('/try/')) throw new Error(String(went));
+  });
+
   await step('no page errors', async () => {
     if (errors.length) throw new Error(errors.join(' | '));
   });

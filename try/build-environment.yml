@@ -1,0 +1,10 @@
+# Tools that build the page. What runs inside it is in environment.yml.
+name: ldos-scope-try-build
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - jupyterlite-core=0.9.0
+  - jupyterlite-xeus=8.0.0
+  - jupyter_server
+  - micromamba

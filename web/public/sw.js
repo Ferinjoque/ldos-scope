@@ -16,6 +16,8 @@ self.addEventListener('fetch', (ev) => {
   const url = new URL(req.url);
   const same = url.origin === self.location.origin;
   if (!same && !FONT_HOSTS.includes(url.hostname)) return;
+  // The notebook page under try/ has a worker of its own.
+  if (same && url.pathname.startsWith(new URL('./try/', self.location.href).pathname)) return;
 
   // Pages: network first, so a new version shows as soon as it is online.
   if (req.mode === 'navigate') {

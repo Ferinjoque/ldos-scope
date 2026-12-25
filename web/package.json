@@ -13,6 +13,7 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
     "smoke:results": "node scripts/smoke-results.mjs",
+    "smoke:try": "node scripts/smoke-try.mjs",
     "bench": "node scripts/bench.mjs",
     "brand": "node scripts/brand.mjs"
   },

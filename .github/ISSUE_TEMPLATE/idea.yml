@@ -1,0 +1,14 @@
+name: Idea or question
+description: Something you'd use in your research or your class, or anything you couldn't work out
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+    validations:
+      required: true
+  - type: input
+    id: use
+    attributes:
+      label: What would you use it for?
+      placeholder: A course, a paper, my own devices

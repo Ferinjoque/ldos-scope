@@ -1,0 +1,21 @@
+name: My Kwant system
+description: It doesn't export, looks wrong, or needs something the viewer lacks
+labels: [kwant]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: The shortest script that shows it
+      description: Issues are public, so leave out anything you can't share.
+      render: python
+  - type: input
+    id: versions
+    attributes:
+      label: Kwant version, and your browser
+      placeholder: Kwant 1.5.0, Firefox 146

@@ -170,6 +170,10 @@ The exporter has its own tests in `python/tests`, which check its transmission, 
 
 Next is reading TBtrans output through h5wasm, so results from SIESTA calculations open in the same viewer. Replacing Lopez Sancho decimation with lead Bloch modes from a generalized eigenproblem would remove the η floor in the leads. Further out are multi-orbital models, more than two leads, and prebuilt Python wheels.
 
+## Contributing
+
+Reports from people who use Kwant help the most. If your system doesn't export, looks wrong or needs something the viewer lacks, [open an issue](https://github.com/Ferinjoque/ldos-scope/issues/new/choose). [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test a change.
+
 ## License
 
 ldos-scope is released under the [MIT License](LICENSE.md).

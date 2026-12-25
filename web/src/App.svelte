@@ -1629,6 +1629,23 @@
     color: var(--color-muted);
   }
 
+  /* An opened result has two switches. They get a row of their own sooner, and
+     the reset button moves down to the row of the colour bar. */
+  @container (max-width: 42rem) {
+    .overlay.top:has(:global(.groove ~ .groove)) {
+      flex-direction: column-reverse;
+      align-items: stretch;
+      gap: var(--space-2xs);
+    }
+    .tools:has(> :global(.groove ~ .groove)) .icon {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+    }
+    .overlay.top:has(:global(.groove ~ .groove)) > :global(.bar) {
+      width: min(100% - 52px, 320px);
+    }
+  }
   @container (max-width: 30rem) {
     .overlay.top {
       top: var(--space-xs);
@@ -1637,16 +1654,6 @@
       flex-direction: column-reverse;
       align-items: stretch;
       gap: var(--space-2xs);
-    }
-    /* An opened result has two switches, so the reset button moves down to
-       the row of the colour bar. */
-    .tools:has(> :global(.groove ~ .groove)) .icon {
-      position: absolute;
-      right: 0;
-      bottom: 0;
-    }
-    .overlay.top:has(:global(.groove ~ .groove)) > :global(.bar) {
-      width: min(100% - 52px, 320px);
     }
     .legend-line {
       align-self: flex-start;
@@ -1794,6 +1801,7 @@
     min-height: 360px;
   }
   .bar.embed {
+    grid-template-columns: minmax(0, 1fr) auto;
     min-height: 56px;
   }
   @media (max-width: 60rem) {

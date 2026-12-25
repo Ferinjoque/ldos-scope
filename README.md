@@ -54,6 +54,7 @@ pip install ldos-export
 import numpy as np
 from ldos_export import export_kwant, show
 
+# syst is your kwant.Builder with its leads attached
 export_kwant("ring.json", syst.finalized(), np.linspace(0.3, 1.5, 121),
              title="My ring", energy_unit="t", length_unit="a")
 show("ring.json")  # opens it inside a notebook

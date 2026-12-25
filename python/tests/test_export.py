@@ -188,6 +188,51 @@ def test_an_energy_kwant_cannot_solve_does_not_lose_the_sweep(tmp_path):
     assert d["curve"][1] == pytest.approx(kwant.smatrix(f, 1e-4).transmission(1, 0), abs=1e-6)
 
 
+def test_kwant_stray_site_at_an_exact_energy(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    s = square_wire(kwant)
+    s[kwant.lattice.square(norbs=1, name="stray")(2, 9)] = 0.8
+    with pytest.warns(UserWarning, match="could not solve E = 0.8"):
+        export_kwant(tmp_path / "r.json", s.finalized(), [0.5, 0.8, 0.9])
+    d = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
+    assert d["curve"][1] == pytest.approx(kwant.smatrix(square_wire(kwant).finalized(), 0.8).transmission(1, 0), abs=1e-2)
+
+
+def test_kwant_one_lead_with_a_curve(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    s = square_wire(kwant)
+    del s.leads[1]
+    f = s.finalized()
+    with pytest.raises(ValueError, match="curve="):
+        export_kwant(tmp_path / "r.json", f, [0.5, 1.0])
+    export_kwant(tmp_path / "r.json", f, [0.5, 1.0], curve=lambda smatrix: smatrix.transmission(0, 0))
+    d = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
+    assert d["curve"] == pytest.approx([kwant.smatrix(f, e).num_propagating(0) for e in (0.5, 1.0)])
+
+
+def test_kwant_leads_that_cannot_be_exported(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    s = square_wire(kwant)
+    with pytest.raises(TypeError, match="infinite"):
+        export_kwant(tmp_path / "r.json", s.leads[0].finalized(), [0.5, 1.0])
+    s.leads[1] = kwant.builder.SelfEnergyLead(lambda energy, params=None: -1j * np.eye(5), s.leads[1].interface, ())
+    with pytest.raises(ValueError, match="self-energy"):
+        export_kwant(tmp_path / "r.json", s.finalized(), [0.5, 1.0])
+
+
+def square_wire(kwant):
+    lat = kwant.lattice.square(norbs=1)
+    s = kwant.Builder()
+    s[(lat(x, y) for x in range(8) for y in range(5))] = 4
+    s[lat.neighbors()] = -1
+    lead = kwant.Builder(kwant.TranslationalSymmetry((-1, 0)))
+    lead[(lat(0, y) for y in range(5))] = 4
+    lead[lat.neighbors()] = -1
+    s.attach_lead(lead)
+    s.attach_lead(lead.reversed())
+    return s
+
+
 def bilayer(kwant):
     r = 3**0.5
     lat = kwant.lattice.general(

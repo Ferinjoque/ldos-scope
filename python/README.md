@@ -8,12 +8,13 @@ Look inside a [Kwant](https://kwant-project.org) device at every energy you solv
 pip install ldos-export
 ```
 
-Kwant is easiest to install from conda-forge, with `conda install -c conda-forge kwant`. Then, in a notebook:
+It works with Kwant 1.4 and 1.5. Kwant is easiest to install from conda-forge, with `conda install -c conda-forge kwant`. Then, in a notebook:
 
 ```python
 import numpy as np
 from ldos_export import export_kwant, show
 
+# syst is your kwant.Builder with its leads attached
 export_kwant("wire.json", syst.finalized(), np.linspace(0.3, 1.5, 121),
              title="My wire", energy_unit="t", length_unit="a")
 show("wire.json")
@@ -31,7 +32,7 @@ The [quantum dot tutorial](https://github.com/Ferinjoque/ldos-scope/blob/main/py
 | --- | --- |
 | `params` | parameters of the system, passed to Kwant |
 | `lead_in`, `lead_out` | the pair of leads for the transmission |
-| `curve` | a function of the scattering matrix to plot in place of the transmission |
+| `curve` | a function of the scattering matrix to plot in place of the transmission. A system with one lead needs it |
 | `currents=False` | leaves out bond currents, which superconductors need. They are also left out when a lattice was made without `norbs` |
 | `title`, `note` | text shown with the result |
 | `energy_unit`, `length_unit` | labels for the axes, `eV` and `Å` by default |

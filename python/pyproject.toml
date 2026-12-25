@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ldos-export"
-version = "0.1.0"
+version = "0.1.1"
 description = "Open quantum transport results from Kwant, or from plain arrays, in the ldos-scope viewer"
 readme = "README.md"
 requires-python = ">=3.9"

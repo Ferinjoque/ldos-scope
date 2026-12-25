@@ -127,12 +127,16 @@ def _solve(kwant, syst, energy, shift, params):
     """The scattering matrix and wave functions at one energy.
 
     Kwant can hit a singular matrix at an exact energy, such as E = 0 in bilayer
-    graphene. A small shift gets past it, so one point doesn't lose the sweep.
+    graphene or the onsite energy of a stray site. A small shift gets past it,
+    so one point doesn't lose the sweep.
     """
     for e in (energy, energy + shift):
         try:
             solved = kwant.smatrix(syst, e, params=params), kwant.wave_function(syst, e, params=params)
-        except np.linalg.LinAlgError as err:
+        except (np.linalg.LinAlgError, RuntimeError) as err:
+            # MUMPS and SciPy report a singular matrix as a RuntimeError.
+            if not isinstance(err, np.linalg.LinAlgError) and "singular" not in str(err).lower():
+                raise
             failure = err
             continue
         if e != energy:
@@ -157,10 +161,10 @@ def export_kwant(
     """Solve a finalized Kwant system at each energy and save the result.
 
     The curve is the transmission from `lead_in` to `lead_out`, or
-    `curve(smatrix)` when a function is given. The LDOS sums the scattering
-    states of every lead over the orbitals of each site, so it leaves out bound
-    states that no lead reaches. Bond currents come from the states of
-    `lead_in`; turn them off for superconductors, where charge current is not
+    `curve(smatrix)` when a function is given, which also works with one lead.
+    The LDOS sums the scattering states of every lead over the orbitals of each
+    site, so it leaves out bound states that no lead reaches. Bond currents come
+    from the states of `lead_in`; turn them off for superconductors, where charge current is not
     conserved. They need lattices made with `norbs` and are left out without it.
     `labels` go to `write_result`.
     """
@@ -169,6 +173,8 @@ def export_kwant(
     # A sweep can take hours, so what would fail at the end is checked first.
     if not hasattr(syst, "graph"):
         raise TypeError("export_kwant needs a finalized system. Pass syst.finalized().")
+    if not hasattr(syst, "leads"):
+        raise TypeError("export_kwant needs a system with leads attached, and this one is infinite")
     energies = _energies(energies)
     unknown = set(labels) - LABELS
     if unknown:
@@ -176,9 +182,12 @@ def export_kwant(
     n = syst.graph.num_nodes
     if n > MAX_SITES:
         raise ValueError(f"the system has {n:,} sites, more than the {MAX_SITES:,} the page draws")
-    for lead in (lead_in, lead_out):
+    for lead in (lead_in, lead_out) if curve is None else (lead_in,):
         if not 0 <= lead < len(syst.leads):
-            raise ValueError(f"there is no lead {lead}, the system has {len(syst.leads)}")
+            hint = " Pass curve= to plot something else, such as a reflection." if len(syst.leads) == 1 else ""
+            raise ValueError(f"there is no lead {lead}, the system has {len(syst.leads)}.{hint}")
+    if not all(hasattr(lead, "modes") for lead in syst.leads):
+        raise ValueError("every lead must be a kwant.Builder, because a self-energy lead has no scattering states")
     pairs = [(i, j) for i, j in syst.graph if i < j]
     blocks = [np.atleast_2d(syst.hamiltonian(i, i, params=params)) for i in range(n)]
     offsets = np.cumsum([0] + [len(b) for b in blocks])[:-1]
@@ -189,7 +198,8 @@ def export_kwant(
                       "kwant.lattice.square(norbs=1)", stacklevel=2)
         currents = False
     if currents and pairs:
-        operator = kwant.operator.Current(syst, where=[(j, i) for i, j in pairs])
+        # Kwant 1.4 only takes sites here, not their numbers.
+        operator = kwant.operator.Current(syst, where=[(syst.sites[j], syst.sites[i]) for i, j in pairs])
         operator = operator.bind(params=params)
 
     shift = 1e-3 * np.diff(energies).min()

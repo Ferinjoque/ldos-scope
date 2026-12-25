@@ -312,6 +312,22 @@ try {
     return `${height} px`;
   });
 
+  await step('the offline copy stays the app, and other caches of the host stay', async () => {
+    const context = await browser.createBrowserContext();
+    const q = await context.newPage();
+    // A file of the site opens first, before the worker exists.
+    await q.goto(new URL('favicon.svg', base).href);
+    await q.evaluate(async () => void (await (await caches.open('other-site')).put('/k', new Response('x'))));
+    await q.goto(base);
+    await q.waitForFunction(() => navigator.serviceWorker.controller, { timeout: 20000 });
+    await q.goto(new URL('favicon.svg', base).href);
+    await new Promise((r) => setTimeout(r, 500));
+    const [kept, type] = await q.evaluate(async (home) => [await caches.has('other-site'), (await caches.match(home))?.headers.get('content-type')], base);
+    await context.close();
+    if (!kept) throw new Error('a cache of another site was deleted');
+    if (!type?.startsWith('text/html')) throw new Error(`the offline page is ${type}`);
+  });
+
   await step('no page errors', async () => {
     if (errors.length) throw new Error(errors.join(' | '));
   });

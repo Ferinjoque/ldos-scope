@@ -1,6 +1,6 @@
 // Keeps the app usable offline after one visit. The page and its hashed files are
 // cached on install, the fonts and the solved examples as they load.
-const CACHE = 'ldos-scope-v2';
+const CACHE = 'ldos-scope-v3';
 const FONT_HOSTS = ['api.fontshare.com', 'cdn.fontshare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', (ev) => {
@@ -14,7 +14,8 @@ self.addEventListener('install', (ev) => {
 });
 self.addEventListener('activate', (ev) => {
   ev.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
+    // Other sites on this host, and the notebook page, keep caches here too.
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('ldos-scope-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
   );
 });
 
@@ -27,13 +28,14 @@ self.addEventListener('fetch', (ev) => {
   // The notebook page under try/ has a worker of its own.
   if (same && url.pathname.startsWith(new URL('./try/', self.location.href).pathname)) return;
 
+  const home = new URL('./', self.location.href).pathname;
   // Pages: network first, so a new version shows as soon as it is online.
   if (req.mode === 'navigate') {
     ev.respondWith(
       fetch(req)
         .then((res) => {
-          // A page that doesn't exist must not replace the app.
-          if (res.ok) {
+          // Only the app's own page is kept. A missing page, or a file opened on its own, must not replace it.
+          if (res.ok && [home, `${home}index.html`].includes(url.pathname)) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put('./', copy));
           }

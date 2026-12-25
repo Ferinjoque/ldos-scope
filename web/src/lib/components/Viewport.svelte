@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import {
     Box3, BufferGeometry, DirectionalLight, Float32BufferAttribute, HemisphereLight,
-    ConeGeometry, InstancedMesh, LineBasicMaterial, Quaternion, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
+    ConeGeometry, Fog, InstancedMesh, LineBasicMaterial, Quaternion, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
     MOUSE, OrthographicCamera, PerspectiveCamera, RingGeometry, Scene, TOUCH, Vector3,
     WebGLRenderer,
   } from 'three';
@@ -10,6 +10,7 @@
   import { tokenColor } from '../tokens';
   import { makeImpostor, type Impostor } from '../impostor';
   import { pickAtom } from '../pick';
+  import { atomFlow } from '../flow';
   import type { Geometry } from '../solver/geometry';
   import { LUT_LINEAR, lutIndex } from '../colormap';
 
@@ -20,7 +21,7 @@
     /** Top of the colour scale, states per eV. */
     scaleMax: number;
     flat: boolean;
-    /** Signed current per bond. When set, arrows show it and atoms go quiet. */
+    /** Signed current per bond. When set, arrows show it and atoms go quiet: one per bond in flat devices, one per atom in 3D. */
     current?: Float32Array | null;
     /** Clicks toggle atoms instead of only inspecting them. */
     editing?: boolean;
@@ -74,6 +75,7 @@
   // Read once from the CSS tokens, so the 3D view and the page share a palette.
   const idle = tokenColor('--color-rule-2');
   const quiet = tokenColor('--color-paper-3');
+  const fog = new Fog(quiet, 1, 1000);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 
   // One loop renders a frame whenever something changed and keeps running
@@ -102,9 +104,24 @@
       busy = true;
     }
     marker.scale.setScalar(marker.userData.radius * (0.6 + 0.4 * (1 - (1 - markerScale) ** 3)));
+    haze();
     renderer.render(scene, camera);
     if (busy) frame = requestAnimationFrame(step);
     else last = 0;
+  }
+
+  /** In 3D the arrows pale towards the back of the device, so the front ones stand out. */
+  function haze() {
+    if (!camera) return;
+    if (flat) {
+      fog.near = 1e6;
+      fog.far = 2e6;
+      return;
+    }
+    const d = camera.position.distanceTo(mid.set(view.cx, view.cy, view.cz));
+    const r = Math.hypot(...view.half);
+    fog.near = d - 0.8 * r;
+    fog.far = d + 1.1 * r;
   }
 
   function easeColours(dt: number): boolean {
@@ -172,8 +189,6 @@
     const v = new Vector3();
     for (let i = 0; i < n; i++) bbox.expandByPoint(v.set(p[3 * i], p[3 * i + 1], p[3 * i + 2]));
     const radius = (flat ? 1.42 : 2.5) * 0.36;
-
-    impostor!.setRadius(radius);
     atoms = new InstancedMesh(impostor!.quad, mats.atom, n);
     const m = new Matrix4();
     const gone: number[] = [];
@@ -370,6 +385,7 @@
   /** The view as a PNG data URL, drawn fresh so the buffer is not empty. */
   export function snapshot(): string | null {
     if (!renderer || !camera) return null;
+    haze();
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL('image/png');
   }
@@ -411,32 +427,47 @@
   const scale = new Vector3();
   const mid = new Vector3();
 
-  /** One cone per bond, pointing along the current, sized by its share of the largest. */
+  /**
+   * Cones pointing along the current, sized by their share of the largest.
+   * Flat devices get one per bond. In 3D the bonds hide each other, so each
+   * atom gets one for all the current through it.
+   */
   function drawArrows() {
     if (!geometry || !mats) return;
     const b = geometry.bonds;
-    const count = b.length / 2;
-    if (!flow || flow.length !== count) {
+    const on = !!flow && flow.length === b.length / 2;
+    const nn = flat ? 1.42 : 2.5;
+    // The cone takes the atom's place in 3D, which leaves a dot where nothing flows.
+    impostor?.setRadius(nn * (on && !flat ? 0.08 : 0.36));
+    if (!on) {
       if (arrows) arrows.visible = false;
       return;
     }
-    const nn = flat ? 1.42 : 2.5;
+    const count = flat ? b.length / 2 : geometry.atoms;
     if (!arrows || arrows.count !== count) {
       drop(arrows);
       arrows = new InstancedMesh(new ConeGeometry(nn * 0.22, nn * 0.8, 12), mats.arrow, count);
       arrows.renderOrder = 5;
       scene.add(arrows);
     }
-    let max = 0;
-    for (let k = 0; k < count; k++) max = Math.max(max, Math.abs(flow[k]));
+    mats.arrow.depthTest = !flat;
     const p = geometry.positions;
+    const through = flat ? null : atomFlow(geometry, flow!);
+    const size = (k: number) => (through ? Math.hypot(through[3 * k], through[3 * k + 1], through[3 * k + 2]) : Math.abs(flow![k]));
+    let max = 0;
+    for (let k = 0; k < count; k++) max = Math.max(max, size(k));
     const m = new Matrix4();
     for (let k = 0; k < count; k++) {
-      const i = b[2 * k], j = b[2 * k + 1];
-      const f = max > 0 ? Math.abs(flow[k]) / max : 0;
-      mid.set((p[3 * i] + p[3 * j]) / 2, (p[3 * i + 1] + p[3 * j + 1]) / 2, (p[3 * i + 2] + p[3 * j + 2]) / 2 + 0.05);
-      dir.set(p[3 * j] - p[3 * i], p[3 * j + 1] - p[3 * i + 1], p[3 * j + 2] - p[3 * i + 2]).normalize();
-      if (flow[k] < 0) dir.negate();
+      const f = max > 0 ? size(k) / max : 0;
+      if (through) {
+        mid.set(p[3 * k], p[3 * k + 1], p[3 * k + 2]);
+        dir.set(through[3 * k], through[3 * k + 1], through[3 * k + 2]).normalize();
+      } else {
+        const i = b[2 * k], j = b[2 * k + 1];
+        mid.set((p[3 * i] + p[3 * j]) / 2, (p[3 * i + 1] + p[3 * j + 1]) / 2, (p[3 * i + 2] + p[3 * j + 2]) / 2 + 0.05);
+        dir.set(p[3 * j] - p[3 * i], p[3 * j + 1] - p[3 * i + 1], p[3 * j + 2] - p[3 * i + 2]).normalize();
+        if (flow![k] < 0) dir.negate();
+      }
       q.setFromUnitVectors(up, dir);
       // Arrows under 4 % of the largest are hidden; the rest grow with the root of the current.
       const s = f < 0.04 ? 0 : 0.35 + 0.65 * Math.sqrt(f);
@@ -540,10 +571,12 @@
     renderer.setClearColor(0x000000, 0);
     host.appendChild(renderer.domElement);
     scene = new Scene();
+    // Only the arrows take part in it. Flat devices sit in front of its start.
+    scene.fog = fog;
     mats = {
-      atom: new MeshLambertMaterial({ transparent: true }),
-      bond: new LineBasicMaterial({ color: tokenColor('--color-rule-2'), transparent: true }),
-      hole: new MeshBasicMaterial({ color: tokenColor('--color-muted'), transparent: true }),
+      atom: new MeshLambertMaterial({ transparent: true, fog: false }),
+      bond: new LineBasicMaterial({ color: tokenColor('--color-rule-2'), transparent: true, fog: false }),
+      hole: new MeshBasicMaterial({ color: tokenColor('--color-muted'), transparent: true, fog: false }),
       arrow: new MeshBasicMaterial({ color: tokenColor('--color-ink'), transparent: true, depthTest: false }),
     };
     impostor = makeImpostor(mats.atom);
@@ -554,7 +587,7 @@
     scene.add(sun);
     marker = new Mesh(
       new RingGeometry(1.25, 1.5, 40),
-      new MeshBasicMaterial({ color: tokenColor('--color-ink'), depthTest: false }),
+      new MeshBasicMaterial({ color: tokenColor('--color-ink'), depthTest: false, fog: false }),
     );
     marker.renderOrder = 10;
     marker.visible = false;

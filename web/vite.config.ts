@@ -18,10 +18,21 @@ function siteUrl(url: string): Plugin {
   };
 }
 
+/** Lists the built files for sw.js, without the solved examples, which are large and optional. */
+function precache(): Plugin {
+  return {
+    name: 'precache',
+    generateBundle(_, bundle) {
+      const files = Object.keys(bundle).filter((f) => f.startsWith('assets/') && !f.endsWith('.json'));
+      this.emitFile({ type: 'asset', fileName: 'precache.json', source: JSON.stringify(files) });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   // Relative paths, so the build runs from any folder of a host.
   base: './',
-  plugins: [svelte(), siteUrl(loadEnv(mode, '.', 'VITE_').VITE_SITE_URL ?? '')],
+  plugins: [svelte(), siteUrl(loadEnv(mode, '.', 'VITE_').VITE_SITE_URL ?? ''), precache()],
   worker: { format: 'es' },
   build: { target: 'es2022' },
 }));

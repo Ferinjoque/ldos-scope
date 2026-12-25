@@ -1,9 +1,17 @@
-// Keeps the app usable offline after one visit: the page, its hashed
-// assets, the solver and the fonts are cached as they load.
-const CACHE = 'ldos-scope-v1';
+// Keeps the app usable offline after one visit. The page and its hashed files are
+// cached on install, the fonts and the solved examples as they load.
+const CACHE = 'ldos-scope-v2';
 const FONT_HOSTS = ['api.fontshare.com', 'cdn.fontshare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', (ev) => {
+  self.skipWaiting();
+  // The build lists its files in precache.json. If one fails, the app still works online.
+  ev.waitUntil(
+    Promise.all([caches.open(CACHE), fetch('./precache.json').then((res) => res.json())])
+      .then(([cache, files]) => cache.addAll(['./', ...files]))
+      .catch(() => {}),
+  );
+});
 self.addEventListener('activate', (ev) => {
   ev.waitUntil(
     caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
@@ -24,8 +32,11 @@ self.addEventListener('fetch', (ev) => {
     ev.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('./', copy));
+          // A page that doesn't exist must not replace the app.
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put('./', copy));
+          }
           return res;
         })
         .catch(() => caches.match('./')),

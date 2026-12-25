@@ -57,7 +57,7 @@
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: center;
     gap: var(--space-xl);
-    min-height: 254px;
+    min-height: 180px;
     animation: in var(--dur-short) var(--ease-out) both;
   }
   @keyframes in {
@@ -85,7 +85,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-xs);
-    margin-top: var(--space-lg);
+    margin-top: var(--space-md);
   }
   .plain {
     min-height: 32px;

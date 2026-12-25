@@ -9,13 +9,15 @@
     range: Range;
     value: number;
     digits?: number;
+    /** The starting value. Double-clicking the label goes back to it. */
+    base?: number;
     /** Called while dragging, with the snapped value under the thumb. */
     onlive?: (value: number) => void;
     /** Called when a change is final: slider released, field committed, scrub ended. */
     oncommit: (value: number) => void;
   }
 
-  let { id, label, unit = '', hint = '', range, value, digits = 0, onlive, oncommit }: Props = $props();
+  let { id, label, unit = '', hint = '', range, value, digits = 0, base, onlive, oncommit }: Props = $props();
 
   let lastLive: number | null = null;
   function emitLive(v: number) {
@@ -98,7 +100,8 @@
       onpointermove={scrubMove}
       onpointerup={scrubUp}
       onpointercancel={scrubUp}
-      title={hint || undefined}
+      ondblclick={() => base !== undefined && commit(base)}
+      title={[hint, base === undefined ? '' : `Drag to change, double-click for ${fmt(base)}.`].filter(Boolean).join(' ') || undefined}
     >{label}</label>
     <span class="value">
       <input

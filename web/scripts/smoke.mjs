@@ -202,7 +202,8 @@ try {
   });
 
   await step('(l) the scissors remove an atom and record it in the URL', async () => {
-    await z.click('button[aria-label="Remove atoms"]');
+    await clickText('[role=tab]', 'Shape');
+    await z.click('.controls .cut');
     const box = await z.$eval('.stage', (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     // Try a few points near the middle until one lands on an atom.
     for (const [dx, dy] of [[0, 0], [3, 0], [0, 3], [6, 2], [-4, 5]]) {
@@ -211,22 +212,71 @@ try {
       if (new URL(z.url()).searchParams.get('cut')) break;
     }
     await z.waitForFunction(() => new URLSearchParams(location.search).get('cut'), { timeout: 3000 });
-    await z.keyboard.press('Escape');
+    await z.click('.edit-hint button');
+    if (await z.$('.edit-hint')) throw new Error('Done did not stop the scissors');
     return new URL(z.url()).search;
   });
 
+  const width = () => z.$eval('#width', (e) => Number(e.value));
+  const press = async (...keys) => {
+    for (const k of keys.slice(0, -1)) await z.keyboard.down(k);
+    await z.keyboard.press(keys.at(-1));
+    for (const k of keys.slice(0, -1)) await z.keyboard.up(k);
+    await new Promise((r) => setTimeout(r, 100));
+  };
+  await step('(l2) undo, redo and reset walk back through the settings', async () => {
+    const cut = () => new URL(z.url()).searchParams.get('cut');
+    const first = await width();
+    await setRange('width', first + 3);
+    await new Promise((r) => setTimeout(r, 500));
+    await press('Control', 'z');
+    if ((await width()) !== first) throw new Error(`undo left the width at ${await width()}`);
+    await z.waitForFunction(() => new URLSearchParams(location.search).get('cut'), { timeout: 3000 });
+    const back = cut();
+    await press('Control', 'Shift', 'z');
+    if ((await width()) !== first + 3) throw new Error(`redo left the width at ${await width()}`);
+    await clickText('.history .btn', 'Undo');
+    await clickText('.history .btn', 'Reset');
+    await z.waitForFunction(() => !/cut|temp|bias/.test(location.search), { timeout: 3000 });
+    if (!(await z.$eval('.history .btn:last-child', (b) => b.disabled))) throw new Error('reset is still offered');
+    await clickText('.history .btn', 'Undo');
+    await z.waitForFunction(() => /cut/.test(location.search) && /temp=300/.test(location.search), { timeout: 3000 });
+    return `the cut atom ${back} came back`;
+  });
+
+  await step('(l3) a double-click on a label brings back its starting value', async () => {
+    const first = await width();
+    await setRange('width', first + 4);
+    const [x, y] = await z.$eval('label[for=width]', (e) => { const r = e.getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2]; });
+    await z.mouse.click(x, y, { count: 2 });
+    if ((await width()) !== 14) throw new Error(`width ${await width()}`);
+  });
+
+  await step('(l4) the reset button comes once the view has moved', async () => {
+    const shown = () => z.$eval('.icon.reset', (e) => getComputedStyle(e).visibility === 'visible');
+    await z.keyboard.press('r');
+    if (await shown()) throw new Error('it is there from the start');
+    const [x, y] = await z.$eval('.viewport', (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    await z.mouse.move(x, y);
+    await z.mouse.wheel({ deltaY: -300 });
+    await new Promise((r) => setTimeout(r, 300));
+    if (!(await shown())) throw new Error('it did not come after a zoom');
+    await z.click('.icon.reset');
+    await new Promise((r) => setTimeout(r, 500));
+    if (await shown()) throw new Error('it stayed');
+  });
+
   await step('(m) averaging over samples shows a mean and spread', async () => {
-    await clickText('[role=tab]', 'Potential');
+    await clickText('[role=tab]', 'Disorder');
     await setRange('disorder', 1);
     await status(z);
-    await clickText('[role=tab]', 'Measure');
     await setRange('samples', 4);
     await z.waitForFunction(() => /Mean ± spread/.test(document.querySelector('.figure svg')?.textContent ?? ''), { timeout: 5000 });
     await z.waitForFunction(() => document.querySelector('.status')?.dataset.state === 'done', { timeout: 60000 });
   });
 
   await step('(n) an example opens with its note and settings', async () => {
-    await z.click('.main-menu .trigger');
+    await z.click('.examples-menu .trigger');
     await new Promise((r) => setTimeout(r, 400));
     await clickText('[role=menuitem] .label', 'A single vacancy');
     await z.waitForSelector('.example-note', { timeout: 3000 });

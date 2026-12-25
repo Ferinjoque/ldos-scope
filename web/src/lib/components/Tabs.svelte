@@ -107,6 +107,29 @@
     font-family: var(--font-outlier);
     font-size: 11px;
   }
+  /* Four tabs on a phone: the count shrinks to a dot. */
+  @container (max-width: 27rem) {
+    .tabs {
+      gap: var(--space-md);
+    }
+    button {
+      gap: var(--space-2xs);
+    }
+    .count {
+      width: 6px;
+      min-width: 6px;
+      height: 6px;
+      padding: 0;
+      overflow: hidden;
+      background: var(--color-ink-2);
+      text-indent: 1em;
+    }
+  }
+  @container (max-width: 18rem) {
+    .tabs {
+      gap: 10px;
+    }
+  }
   /* The underline is sized once per tab by measurement and moves by transform only. */
   .ink {
     position: absolute;

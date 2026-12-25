@@ -51,14 +51,14 @@ try {
   await page.waitForSelector('.status[data-state=done]', { timeout: 45000 });
 
   await step('the menu opens the Majorana wire at zero energy with G = 2', async () => {
-    await page.click('.main-menu .trigger');
+    await page.click('.examples-menu .trigger');
     await new Promise((r) => setTimeout(r, 400));
     await shoot(page, 'menu');
     await click(page, '[role=menuitem] .label', 'Majorana nanowire');
     await heading(page, 'Majorana nanowire');
     const t = await page.$eval(slider, (e) => e.getAttribute('aria-valuetext'));
     if (t !== '0.00 Δ, conductance 2.00') throw new Error(t);
-    if (await page.$('button[aria-label="Remove atoms"]')) throw new Error('the scissors are still there');
+    if (await page.$('.controls .cut')) throw new Error('the scissors are still there');
     await page.waitForFunction(() => new URLSearchParams(location.search).get('data') === 'majorana', { timeout: 3000 });
     await shoot(page, 'majorana');
     return t;
@@ -142,6 +142,38 @@ try {
     await heading(p, 'Aharonov-Bohm ring');
     if (await p.$('.drop')) throw new Error('the drop hint stayed');
     await p.close();
+  });
+
+  await step('an .xyz ribbon opens through the same picker, from a result', async () => {
+    const p = await open('?data=ring');
+    await heading(p, 'Aharonov-Bohm ring');
+    const d = 1.42;
+    const h = (Math.sqrt(3) / 2) * d;
+    const atoms = [];
+    // An armchair ribbon of 7 dimer lines and 12 cells.
+    for (let c = 0; c < 12; c++) for (let j = 0; j < 7; j++) for (const x of j % 2 ? [1.5 * d, 2.5 * d] : [0, d]) atoms.push(`C ${(3 * d * c + x).toFixed(4)} ${(h * j).toFixed(4)} 0`);
+    const file = join(mkdtempSync(join(tmpdir(), 'ldos-')), 'ribbon.xyz');
+    writeFileSync(file, `${atoms.length}\n\n${atoms.join('\n')}\n`);
+    await (await p.$('.result-input')).uploadFile(file);
+    await p.waitForFunction(() => !document.querySelector('.result') && /168 atoms/.test(document.querySelector('.size')?.textContent ?? ''), { timeout: 20000 }).catch(async () => {
+      throw new Error(await p.evaluate(() => `${document.querySelector('.notice')?.textContent} / ${document.querySelector('.size')?.textContent}`));
+    });
+    const said = await text(p, '.controls .note');
+    // The same file dropped on a fresh page.
+    const q = await open('.');
+    await q.evaluate((body) => {
+      const data = new DataTransfer();
+      data.items.add(new File([body], 'ribbon.xyz'));
+      const target = document.querySelector('.stage');
+      for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+    }, readFileSync(file, 'utf8'));
+    await q.waitForFunction(() => /168 atoms/.test(document.querySelector('.size')?.textContent ?? ''), { timeout: 20000 });
+    await q.close();
+    writeFileSync(file, 'nonsense');
+    await (await p.$('.result-input')).uploadFile(file);
+    await p.waitForSelector('.notice[role=alert]', { timeout: 5000 });
+    await p.close();
+    return said;
   });
 
   await step('CSV exports use the units and positions of the file', async () => {

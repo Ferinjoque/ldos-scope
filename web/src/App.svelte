@@ -44,7 +44,7 @@
   let measure = $state<Measure>(initial.measure);
   let view = $state<View>((['current', 'channel'] as const).find((v) => v === initial.query.get('v')) ?? 'ldos');
   let channel = $state(Math.max(0, Math.min(7, Number(initial.query.get('ch')) || 0)));
-  let tab = $state<'shape' | 'potential' | 'measure'>('shape');
+  let tab = $state<'shape' | 'field' | 'disorder' | 'measure'>('shape');
   let editing = $state(false);
   let example = $state<Example | null>(null);
   const exampleAt = $derived(EXAMPLES.findIndex((x) => x.id === example?.id));
@@ -79,7 +79,8 @@
   let scaling = $state<'shared' | 'each'>(initial.query.get('scale') === 'each' ? 'each' : 'shared');
   let dropping = $state(false);
   let resultInput: HTMLInputElement | undefined = $state();
-  let importing = $state(false);
+  /** The view was dragged or zoomed, so there is something to reset. */
+  let moved = $state(false);
   let importNote = $state('');
   let copied = $state(false);
   let topHeight = $state(0);
@@ -152,7 +153,6 @@
     for (let i = 0; i < ldosValues.length; i++) if (!geometry.vacancies[i] && ldosValues[i] > m) m = ldosValues[i];
     return m < (result ? 1e-9 : 1e-4);
   });
-  const readAtom = $derived(hovered ?? brightest);
   const readPeak = $derived(values && brightest !== null ? values[brightest] : 0);
 
   // With averaging on, the curve on screen is the mean over samples.
@@ -345,6 +345,71 @@
     else pool?.samples([], []);
   }
 
+  // Undo. A state joins the past once the settings have rested for a moment,
+  // so one drag of a slider is one step.
+  interface Settings {
+    params: Params;
+    measure: Measure;
+  }
+  const settings = (): Settings => ({ params: { ...params, removed: [...params.removed] }, measure: { ...measure } });
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let past = $state.raw<Settings[]>([]);
+  let future = $state.raw<Settings[]>([]);
+  let settled = settings();
+  let settleTimer = 0;
+  function settle() {
+    clearTimeout(settleTimer);
+    const now = settings();
+    if (same(now, settled)) return;
+    past = [...past.slice(-49), settled];
+    future = [];
+    settled = now;
+  }
+  $effect(() => {
+    settings();
+    clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(settle, 400);
+  });
+
+  function restore(s: Settings) {
+    clearTimeout(liveTimer);
+    liveTimer = 0;
+    liveNext = null;
+    settled = s;
+    example = null;
+    importNote = '';
+    if (same(s.params, params)) setMeasure(s.measure);
+    else {
+      measure = { ...s.measure };
+      params = { ...s.params, removed: [...s.params.removed] };
+    }
+  }
+  function undo() {
+    settle();
+    const to = past.at(-1);
+    if (!to) return;
+    future = [settled, ...future];
+    past = past.slice(0, -1);
+    restore(to);
+  }
+  function redo() {
+    settle();
+    const to = future[0];
+    if (!to) return;
+    past = [...past, settled];
+    future = future.slice(1);
+    restore(to);
+  }
+  const atDefaults = $derived(same(params, defaults(params.kind)) && same(measure, MEASURE_DEFAULTS));
+  function resetDevice() {
+    settle();
+    editing = false;
+    const to = { params: defaults(params.kind), measure: { ...MEASURE_DEFAULTS } };
+    past = [...past.slice(-49), settled];
+    future = [];
+    restore(to);
+  }
+
   // While a slider is dragged, re-solve at most every 90 ms with its latest
   // value. Each new sweep cancels the last, and the energy on screen is
   // solved first, so the atoms keep up with the thumb.
@@ -486,19 +551,15 @@
     setTimeout(() => (copied = false), 1600);
   }
 
-  async function onimport(file: File) {
-    importing = true;
-    importNote = '';
-    try {
-      const r = await importXyz(await file.text());
-      example = null;
-      importNote = r.note;
-      params = clamp({ ...defaults(r.kind), gate: 0, disorder: 0, width: r.width, length: r.length, removed: r.removed });
-    } catch (err) {
-      importNote = String(err).replace(/^Error: /, '');
-    } finally {
-      importing = false;
-    }
+  /** A ribbon from an .xyz file becomes a device of the simulator. */
+  async function openXyz(file: File) {
+    const r = await importXyz(await file.text());
+    if (result) closeResult();
+    endIntro();
+    example = null;
+    tab = 'shape';
+    importNote = r.note;
+    params = clamp({ ...defaults(r.kind), gate: 0, disorder: 0, width: r.width, length: r.length, removed: r.removed });
   }
 
   /** Puts a solved result on screen and stops the simulator. */
@@ -555,8 +616,10 @@
   const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   async function openFile(file: File) {
+    resultError = '';
     try {
-      openResult(parseResult(await file.text()));
+      if (/\.xyz$/i.test(file.name)) await openXyz(file);
+      else openResult(parseResult(await file.text()));
     } catch (err) {
       resultError = reason(err);
     }
@@ -682,6 +745,13 @@
 
   function globalKey(ev: KeyboardEvent) {
     const t = ev.target as HTMLElement;
+    const z = ev.key.toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && (z === 'z' || z === 'y') && !embed && !result && !t.closest('input:not([type=range]), textarea')) {
+      ev.preventDefault();
+      if (z === 'y' || ev.shiftKey) redo();
+      else undo();
+      return;
+    }
     if (t.closest('input, textarea, select, [role="slider"], [role="radio"], [role="tab"], [role="menuitem"], summary, button')) return;
     if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
       ev.preventDefault();
@@ -715,14 +785,16 @@
   const viewLabel = $derived(
     view === 'current' ? 'arrows showing the current from the left lead' : view === 'channel' ? `coloured by transmission channel ${channel + 1}` : 'coloured by local density of states',
   );
-  const menuItems = [
-    ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Examples' })),
+  const exampleItems = [
+    ...EXAMPLES.map((x) => ({ id: x.id, label: x.title, group: 'Solved here' })),
     ...KWANT.map((k) => ({ id: k.id, label: k.label, group: 'Solved with Kwant' })),
-    { id: 'open', label: 'Open a result file', detail: 'From Kwant or any other code. You can also drop it on the page.', group: 'Your own results' },
-    { id: 'try', label: 'Build one in Kwant', detail: 'A notebook that runs Kwant in your browser, with nothing to install.', group: 'Your own results' },
+  ];
+  const menuItems = [
+    { id: 'open', label: 'Open a file', detail: 'A result from Kwant or another code, or a graphene ribbon as .xyz. You can also drop it on the page.', group: 'Your own devices' },
+    { id: 'try', label: 'Build one in Kwant', detail: 'A notebook that runs Kwant in your browser, with nothing to install.', group: 'Your own devices' },
     { id: 'intro', label: 'Introduction', group: 'Help' },
     { id: 'tour', label: 'Take the tour', group: 'Help' },
-    { id: 'about', label: 'About', group: 'Help' },
+    { id: 'about', label: 'About and shortcuts', group: 'Help' },
   ];
   let touring = $state(false);
   let about: HTMLDialogElement | undefined = $state();
@@ -752,9 +824,9 @@
   const touch = new MediaQuery('pointer: coarse');
   const tourSteps: Step[] = $derived([
     { target: '.plots', title: 'Pick an energy', body: `Drag the red line${touch.current ? '' : ' or use the arrow keys'}. The bands of the contacts are on the left. T(E) on the right steps up each time the line crosses into a new band.`, keys: touch.current ? undefined : ['↑', '↓'] },
-    { target: '.stage .tools', title: 'Change what you see', body: `Switch from density to the current or a single channel. The scissors cut atoms out. ${touch.current ? 'Tap an atom to read it. Two fingers move and zoom the device.' : 'Drag the device to move it and scroll to zoom.'}` },
-    { target: '.controls .head', title: 'Change the device', body: 'Resize it, add a gate, disorder or a magnetic field, and the whole curve is solved again in under a second.' },
-    { target: '.main-menu', title: 'Go further', body: 'Six worked examples, two devices solved with Kwant, and a way to open your own results.' },
+    { target: '.stage .tools', title: 'Change what you see', body: `Switch from density to the current or a single channel. ${touch.current ? 'Tap an atom to read it. Two fingers move and zoom the device.' : 'Point at an atom to read it. Drag the device to move it and scroll to zoom.'}` },
+    { target: '.controls .head', title: 'Change the device', body: 'Resize it, cut atoms out, or add a gate, a magnetic field or disorder. The whole curve is solved again in under a second, and Undo takes a change back.' },
+    { target: '.menus', title: 'Go further', body: 'Examples has six worked devices and two solved with Kwant. The menu opens your own results.' },
   ]);
 
   // First visit only, never in an embed or on a link to a result or another view.
@@ -835,7 +907,7 @@
   bind:this={resultInput}
   class="visually-hidden result-input"
   type="file"
-  accept=".json,application/json"
+  accept=".json,application/json,.xyz"
   tabindex="-1"
   aria-hidden="true"
   onchange={(ev) => {
@@ -862,14 +934,6 @@
 {#snippet menuIcon()}
   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
     <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-  </svg>
-{/snippet}
-
-{#snippet cutIcon()}
-  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-    <circle cx="4.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4" />
-    <circle cx="11.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4" />
-    <path d="M5.9 10 12 2.5M10.1 10 4 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
   </svg>
 {/snippet}
 
@@ -901,8 +965,9 @@
     {:else if embed}
       <a class="btn link" href={`${location.pathname}?${query().replace(/&?embed=1/, '')}`} target="_blank" rel="noopener">Open full view</a>
     {:else}
-      <div class="main-menu">
-        <Menu label="Menu" items={menuItems} onselect={fromMenu} align="end" icon={menuIcon} />
+      <div class="menus">
+        <div class="examples-menu"><Menu label="Examples" items={exampleItems} onselect={fromMenu} align="end" quiet /></div>
+        <div class="main-menu"><Menu label="Menu" items={menuItems} onselect={fromMenu} align="end" icon={menuIcon} /></div>
       </div>
     {/if}
   </div>
@@ -913,7 +978,7 @@
   ></span>
 </header>
 
-<main class="work" class:embed>
+<main class="work" class:embed class:introducing>
   <section class="stage enter" aria-label="Device">
     {#await viewportModule then m}
       <m.default
@@ -930,6 +995,7 @@
         reserveBottom={view === 'channel' && openChannels.length > 1 ? 44 : 0}
         onhover={(a) => (hovered = a)}
         onpick={toggleAtom}
+        onmoved={(m) => (moved = m)}
       />
     {/await}
 
@@ -953,18 +1019,7 @@
           />
         {/if}
         {#if views.length > 1}<Segmented label="Colour atoms by" options={views} value={view} onchange={(v) => (view = v)} small />{/if}
-        {#if !embed && !result}
-          <button
-            class="icon"
-            class:on={editing}
-            type="button"
-            aria-pressed={editing}
-            aria-label="Remove atoms"
-            title={editing ? 'Stop removing atoms (Esc)' : 'Remove atoms'}
-            onclick={() => (editing = !editing)}
-          >{@render cutIcon()}</button>
-        {/if}
-        <button class="icon" type="button" onclick={() => viewport?.resetView()} aria-label="Reset view" title="Reset view (R)">
+        <button class="icon reset" class:away={!moved} type="button" onclick={() => viewport?.resetView()} aria-label="Reset view" title="Reset view (R)">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
             <path d="M3.2 6.2A5 5 0 1 1 3 9.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
             <path d="M2.8 2.8v3.6h3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
@@ -988,7 +1043,7 @@
 
     {#if resultError}
       <div class="notice" role="alert">
-        <p><b>That result did not open.</b> {resultError}</p>
+        <p><b>That file did not open.</b> {resultError}</p>
         <button class="btn" type="button" onclick={() => (resultError = '')}>Close</button>
       </div>
     {:else if failure}
@@ -1004,20 +1059,21 @@
 
     {#if editing}
       <p class="overlay edit-hint" role="status">
-        {#if touch.current}Tap an atom to remove it, or a ring to put it back. Tap the scissors to stop.
-        {:else}Click an atom to remove it, or a ring to put it back. <kbd>Esc</kbd> to stop.{/if}
+        <span>{touch.current ? 'Tap' : 'Click'} an atom to remove it, or a ring to put it back.</span>
+        <button type="button" onclick={() => (editing = false)}>Done</button>
       </p>
     {/if}
 
-    {#if geometry && values && readAtom !== null}
-      <dl class="overlay readout" aria-label={hovered === null ? `Peak ${thing}` : `The ${thing} under the pointer`} aria-live="off">
-        <div><dt>{hovered === null ? `Peak ${thing}` : result ? 'Site' : 'Atom'}</dt><dd>{readAtom}</dd></div>
+    {#if geometry && values && hovered !== null}
+      {@const readAtom = hovered}
+      <dl class="overlay readout" aria-label={`The ${thing} under the pointer`} aria-live="off">
+        <div><dt>{result ? 'Site' : 'Atom'}</dt><dd>{readAtom}</dd></div>
         <div class="place">
           <dt>Position</dt>
           <dd>{drawnAt(readAtom, 0)}, {drawnAt(readAtom, 1)}{flat ? '' : `, ${drawnAt(readAtom, 2)}`} {lengthUnit}</dd>
         </div>
         <div class="density"><dt>{view === 'channel' ? '|ψ|²' : 'LDOS'}</dt><dd>{figure(values[readAtom], 3)}{view === 'channel' ? '' : ` /${unit}`}</dd></div>
-        {#if !result || result.hasOnsite}
+        {#if geometry.onsite[readAtom] !== 0}
           <div class="onsite"><dt>Onsite</dt><dd>{fmt(geometry.onsite[readAtom], 2)} {unit}</dd></div>
         {/if}
         {#if view === 'ldos' && shownIndex !== index}
@@ -1036,7 +1092,7 @@
     <div class="plot-tools">
       {#if !result}
         <button
-          class="btn small"
+          class="btn small quiet"
           type="button"
           onclick={pin}
           disabled={countSolved(curve) < total || pins.length >= DASHES.length}
@@ -1151,13 +1207,17 @@
         {params}
         {measure}
         {tab}
-        {importing}
         {importNote}
+        {editing}
+        canUndo={past.length > 0}
+        canReset={!atDefaults}
         ontab={(t) => (tab = t)}
+        onedit={() => (editing = !editing)}
+        onundo={undo}
+        onreset={resetDevice}
         {preview}
         {update}
         {setMeasure}
-        {onimport}
       />
       {/if}
     </section>
@@ -1180,6 +1240,14 @@
     <p>
       Everything runs in this tab. Your devices and files are never uploaded.
     </p>
+    {#if !touch.current}
+      <dl class="keys">
+        <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move the energy. Hold <kbd>Shift</kbd> for ten steps.</dd></div>
+        <div><dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo a change to the device</dd></div>
+        <div><dt><kbd>R</kbd></dt><dd>Reset the view</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Stop removing atoms</dd></div>
+      </dl>
+    {/if}
     <p class="credit">By Fernando Injoque. Open source under the <a href="https://github.com/Ferinjoque/ldos-scope" target="_blank" rel="noopener">MIT License</a>.</p>
     <form method="dialog"><button class="btn">Close</button></form>
   </dialog>
@@ -1239,6 +1307,11 @@
     justify-content: flex-end;
     gap: var(--space-md);
     min-width: 0;
+  }
+  .menus {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2xs);
   }
   .status {
     font-family: var(--font-outlier);
@@ -1321,6 +1394,23 @@
     font-size: 14px;
     line-height: 1.55;
     color: var(--color-ink-2);
+  }
+  .keys {
+    display: grid;
+    gap: var(--space-xs);
+    margin: 0;
+    padding-top: var(--space-sm);
+    border-top: 1px solid var(--color-rule);
+    font-size: 13px;
+    color: var(--color-ink-2);
+  }
+  .keys div {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-items: center;
+  }
+  .keys dd {
+    margin: 0;
   }
   .about form {
     justify-self: end;
@@ -1491,10 +1581,18 @@
     align-items: center;
     gap: var(--space-xs);
   }
-  .icon.on {
-    background: var(--color-ink);
-    color: var(--color-cotton);
-    box-shadow: var(--press-groove);
+  /* The button waits until the view has moved. It keeps its place, inside of
+     the switch so the switch stays on the edge. */
+  .icon.reset {
+    order: -1;
+  }
+  .icon.away {
+    visibility: hidden;
+  }
+  /* The introduction stands beside the device and the plot alone. */
+  .introducing .tools,
+  .introducing .plot-tools {
+    visibility: hidden;
   }
   .icon.plain {
     white-space: nowrap;
@@ -1523,10 +1621,13 @@
     right: var(--space-md);
   }
   .edit-hint {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
     top: 64px;
     left: 50%;
     translate: -50% 0;
-    padding: var(--space-xs) var(--space-sm);
+    padding: 4px 4px 4px var(--space-md);
     border-radius: var(--radius-pill);
     background: var(--color-ink);
     color: var(--color-cotton);
@@ -1534,10 +1635,21 @@
     white-space: nowrap;
     animation: drop var(--dur-short) var(--ease-out) both;
   }
-  .edit-hint kbd {
-    background: transparent;
-    color: var(--color-cotton);
-    box-shadow: 0 0 0 1px var(--color-muted);
+  .edit-hint button {
+    flex: none;
+    min-height: 28px;
+    padding: 0 var(--space-sm);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--color-cotton);
+    color: var(--color-ink);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .edit-hint button:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
   }
   .result {
     display: grid;
@@ -1547,7 +1659,7 @@
   /* As tall as the settings, so the device keeps its size. */
   .example-note {
     align-content: center;
-    min-height: 254px;
+    min-height: 180px;
     padding-top: 0;
   }
   .result h2 {
@@ -1663,6 +1775,12 @@
       align-items: stretch;
       gap: var(--space-2xs);
     }
+    .tools {
+      justify-content: space-between;
+    }
+    .icon.reset {
+      order: 0;
+    }
     .legend-line {
       align-self: flex-start;
     }
@@ -1689,8 +1807,8 @@
       top: auto;
       bottom: var(--space-xs);
       width: calc(100% - 16px);
+      justify-content: space-between;
       border-radius: var(--radius-card);
-      text-align: center;
       white-space: normal;
     }
   }
@@ -1712,8 +1830,27 @@
       width: 44px;
       height: 44px;
     }
+    .edit-hint button {
+      min-height: 40px;
+    }
   }
 
+  /* The bar has less room, so the menu keeps its icon alone. */
+  @media (max-width: 75rem) {
+    .main-menu :global(.trigger) {
+      padding: 0 var(--space-xs);
+    }
+    .main-menu :global(.trigger > span) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .main-menu :global(.chev) {
+      display: none;
+    }
+  }
   /* One column. The device stays in view while the plot and the settings
      scroll past under it, so every change shows on the atoms. */
   @media (max-width: 60rem) {

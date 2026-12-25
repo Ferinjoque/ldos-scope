@@ -47,6 +47,18 @@ body {
   background: var(--color-ink);
   color: var(--color-paper);
 }
+.btn.quiet {
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-ink-2);
+}
+.btn.quiet:hover:not(:disabled) {
+  background: var(--color-paper-2);
+  transform: none;
+}
+.btn.quiet:disabled {
+  color: color-mix(in oklch, var(--color-muted) 55%, var(--color-cotton));
+}
 .btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;

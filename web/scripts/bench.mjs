@@ -113,7 +113,7 @@ for (const [name, q] of Object.entries(DEVICES)) {
   const heap = await page.evaluate(() => performance.memory?.usedJSHeapSize ?? 0);
   record('memory', `${name}: JS heap`, heap / 2 ** 20, 'MB');
   // The same device again: what a second sweep costs once the leads are known.
-  await tab(page, 'Potential');
+  await tab(page, 'Fields');
   await setRange(page, 'gate', 0.31);
   await wait(200);
   await swept(page);
@@ -126,7 +126,7 @@ for (const name of ['armchair default', 'zigzag max']) {
   if (!want('drag')) continue;
   const { page } = await open(DEVICES[name]);
   await swept(page);
-  await tab(page, 'Potential');
+  await tab(page, 'Fields');
   await page.evaluate(() => window.__bench.start());
   for (let i = 0; i <= 60; i++) {
     await setRange(page, 'gate', (0.05 + i * 0.01).toFixed(2), false);

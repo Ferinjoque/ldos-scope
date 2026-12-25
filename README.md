@@ -29,7 +29,7 @@ Colour the device by bond current and you can watch quantum Hall physics happen.
 
 ![The current view zoomed in on a zigzag ribbon in a 1,000 T field. Arrows run along the top edge while the bulk carries nothing, as the energy steps up across Landau levels.](docs/media/hall.gif)
 
-Away from the field, the arrows show electrons flowing around a vacancy. Switch on the scissors and click atoms to remove them, and each cut re-solves the device.
+Away from the field, the arrows show electrons flowing around a vacancy. Choose **Remove atoms** and click them, and each cut re-solves the device.
 
 ![The current view on an armchair ribbon with one atom removed. Arrows bend around the hole as the energy changes.](docs/media/current.gif)
 
@@ -39,7 +39,7 @@ The Channels view splits the transmission into its eigenchannels and shows where
 
 ![Stepping through the first four transmission eigenchannels of a clean nanowire while turning it, each with a different density pattern across the wire.](docs/media/channels.gif)
 
-The rest is in the panels and menus. You can add Anderson disorder, random vacancies, edge roughness, second-neighbour hopping and a perpendicular magnetic field. You can average over disorder samples to get a localisation length, or set a temperature and bias to read off the conductance, the current and the Fano factor. Pin up to three curves to compare them, and export the plot as PNG or SVG and the curves or atoms as CSV. Six worked examples in the menu go from conductance steps to quantum Hall edges. The whole state lives in the URL, so a link reopens the same device at the same energy.
+The rest is in the panels and menus. You can add Anderson disorder, random vacancies, edge roughness, second-neighbour hopping and a perpendicular magnetic field. You can average over disorder samples to get a localisation length, or set a temperature and bias to read off the conductance, the current and the Fano factor. Undo takes back any change. Pin up to three curves to compare them, and export the plot as PNG or SVG and the curves or atoms as CSV. Six worked examples go from conductance steps to quantum Hall edges. The whole state lives in the URL, so a link reopens the same device at the same energy.
 
 ## Open your own Kwant results
 
@@ -62,11 +62,11 @@ show("ring.json")  # opens it inside a notebook
 
 The [quantum dot tutorial](python/examples/quantum_dot.ipynb) is a notebook that builds a small device in Kwant and reads its resonances this way. You can [run it in your browser](https://ferinjoque.github.io/ldos-scope/try/), where Kwant is compiled to WebAssembly. Loading it and running every cell takes under a minute, and Kwant there uses SciPy's solver, which is slower than an installed copy on large devices. `show` loads the page from the web and hands it your result inside the browser.
 
-Without a notebook, drop the file on the page, or choose **Open a result file** in the menu. It is read in your browser and never uploaded. If you host the file somewhere that allows cross-origin requests, `?data=https://example.edu/ring.json` opens it from a link, and `&embed=1` makes that link fit an iframe.
+Without a notebook, drop the file on the page, or choose **Open a file** in the menu. It is read in your browser and never uploaded. If you host the file somewhere that allows cross-origin requests, `?data=https://example.edu/ring.json` opens it from a link, and `&embed=1` makes that link fit an iframe.
 
 Set `OMP_NUM_THREADS=1` before you run the export. Devices this small lose time to extra threads. The Majorana example ran over 100 times slower with four of them, on an 8-core laptop under WSL.
 
-The menu has two devices solved this way that the built-in solver can't do. One is a Majorana nanowire, with a zero-energy conductance peak of 2e²/h and its density at the two ends. The other is an Aharonov-Bohm ring. Their scripts are in `python/examples`. Opened results keep the colour scale of their first view at every energy, and a switch above the device rescales it at each one. Codes other than Kwant can call `write_result` with plain arrays, or write the [file format](docs/result-format.md) themselves.
+**Examples** has two devices solved this way that the built-in solver can't do. One is a Majorana nanowire, with a zero-energy conductance peak of 2e²/h and its density at the two ends. The other is an Aharonov-Bohm ring. Their scripts are in `python/examples`. Opened results keep the colour scale of their first view at every energy, and a switch above the device rescales it at each one. Codes other than Kwant can call `write_result` with plain arrays, or write the [file format](docs/result-format.md) themselves.
 
 ## Quick start
 

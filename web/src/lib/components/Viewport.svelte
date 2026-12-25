@@ -27,6 +27,8 @@
     onhover: (atom: number | null) => void;
     /** A click on an atom, or on the ring of a removed one, in editing mode. */
     onpick?: (atom: number) => void;
+    /** True once a drag, a pinch or the wheel has moved the view, false when it is back. */
+    onmoved?: (moved: boolean) => void;
     label?: string;
     /** The page scrolls under this view, so one finger moving up or down is left to it. */
     scrolls?: boolean;
@@ -36,7 +38,7 @@
     reserveBottom?: number;
   }
 
-  let { geometry, values, scaleMax, flat, current: flow = null, editing = false, onhover, onpick, label = '', scrolls = false, reserveTop = 0, reserveBottom = 0 }: Props = $props();
+  let { geometry, values, scaleMax, flat, current: flow = null, editing = false, onhover, onpick, onmoved, label = '', scrolls = false, reserveTop = 0, reserveBottom = 0 }: Props = $props();
   let arrows: InstancedMesh | null = null;
   let holeAtoms: number[] = [];
 
@@ -303,6 +305,7 @@
 
   function fit(animate: boolean) {
     const to = fitParams();
+    onmoved?.(false);
     if (!animate || reduce.matches) {
       cam = null;
       apply(to);
@@ -342,7 +345,14 @@
       controls.mouseButtons.LEFT = MOUSE.PAN;
       controls.touches.ONE = TOUCH.PAN;
     }
-    controls.addEventListener('change', requestRender);
+    let held = false;
+    controls.addEventListener('start', () => (held = true));
+    controls.addEventListener('end', () => (held = false));
+    controls.addEventListener('change', () => {
+      requestRender();
+      if (held) onmoved?.(true);
+    });
+    onmoved?.(false);
     renderer.domElement.style.touchAction = scrolls ? 'pan-y' : 'none';
     cam = null;
     apply(fitParams());

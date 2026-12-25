@@ -58,7 +58,7 @@ export_kwant("ring.json", syst.finalized(), np.linspace(0.3, 1.5, 121),
 show("ring.json")  # opens it inside a notebook
 ```
 
-![The viewer inside a JupyterLab notebook. A quantum dot between two barriers, at the energy where its transmission peaks, has its density gathered in one patch in the middle.](docs/media/notebook.png)
+![The viewer inside a Jupyter notebook. A quantum dot between two barriers, at the energy where its transmission peaks, has its density gathered in one patch in the middle.](docs/media/notebook.png)
 
 The [quantum dot tutorial](python/examples/quantum_dot.ipynb) is a notebook that builds a small device in Kwant and reads its resonances this way. You can [run it in your browser](https://ferinjoque.github.io/ldos-scope/try/), where Kwant is compiled to WebAssembly. Loading it and running every cell takes under a minute, and Kwant there uses SciPy's solver, which is slower than an installed copy on large devices. `show` loads the page from the web and hands it your result inside the browser.
 

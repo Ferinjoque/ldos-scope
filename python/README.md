@@ -2,7 +2,7 @@
 
 Look inside a [Kwant](https://kwant-project.org) device at every energy you solved. This package saves a transport result as one file and opens it in [ldos-scope](https://ferinjoque.github.io/ldos-scope/), a viewer that runs in the browser. Drag the cursor along the transmission curve and the device recolours by its local density of states at that energy.
 
-![The viewer inside a JupyterLab notebook, showing a quantum dot at its first resonance.](https://raw.githubusercontent.com/Ferinjoque/ldos-scope/main/docs/media/notebook.png)
+![The viewer inside a Jupyter notebook, showing a quantum dot at its first resonance.](https://raw.githubusercontent.com/Ferinjoque/ldos-scope/main/docs/media/notebook.png)
 
 ```sh
 pip install ldos-export

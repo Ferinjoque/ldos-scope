@@ -46,7 +46,7 @@ The rest is in the panels and menus. You can add Anderson disorder, random vacan
 `python/ldos_export.py` solves a finalized Kwant system over a list of energies and writes one file with its transmission, LDOS, bond currents and lead bands.
 
 ```sh
-pip install "git+https://github.com/Ferinjoque/ldos-scope#subdirectory=python"
+pip install ldos-export
 ```
 
 ```python

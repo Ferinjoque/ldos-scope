@@ -1001,9 +1001,9 @@
 
     <div class="overlay top" bind:clientHeight={topHeight}>
       {#if view === 'current'}
-        <p class="legend-line">
+        <p class="legend-line" title="The size of an arrow is its share of the largest current">
           <svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><path d="M2 6h14M12 2l6 4-6 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          Current from the left lead, arrow size by share of the largest
+          Current from the left lead
         </p>
       {:else}
         <ColorBar max={scaleMax || 1} over={!!values && readPeak > scaleMax * 1.005} name={view === 'channel' ? `Channel ${channel + 1}, |ψ|²` : `LDOS, states/${unit}`} />
@@ -1064,7 +1064,7 @@
       </p>
     {/if}
 
-    {#if geometry && values && hovered !== null}
+    {#if geometry && values && hovered !== null && !editing}
       {@const readAtom = hovered}
       <dl class="overlay readout" aria-label={`The ${thing} under the pointer`} aria-live="off">
         <div><dt>{result ? 'Site' : 'Atom'}</dt><dd>{readAtom}</dd></div>
@@ -1082,7 +1082,7 @@
       </dl>
     {/if}
 
-    {#if geometry}
+    {#if geometry && !editing}
       <p class="overlay size">{geometry.atoms.toLocaleString('en')} {result ? 'sites' : `atoms, ${geometry.cells} cells`}</p>
     {/if}
     {#if dropping}<p class="drop">Drop a result file to open it</p>{/if}
@@ -1577,6 +1577,7 @@
   }
 
   .tools {
+    flex: none;
     display: flex;
     align-items: center;
     gap: var(--space-xs);
@@ -1624,7 +1625,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-sm);
-    top: 64px;
+    bottom: var(--space-md);
     left: 50%;
     translate: -50% 0;
     padding: 4px 4px 4px var(--space-md);
@@ -1804,7 +1805,6 @@
       bottom: 48px;
     }
     .edit-hint {
-      top: auto;
       bottom: var(--space-xs);
       width: calc(100% - 16px);
       justify-content: space-between;

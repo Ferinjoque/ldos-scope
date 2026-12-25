@@ -56,6 +56,13 @@
   let view = { cx: 0, cy: 0, cz: 0, span: 10, sy: 2, half: [5, 1, 1] };
   let fitKey = '';
   let builtFlat: boolean | null = null;
+  /** The user turned, moved or zoomed the device, so small layout changes leave it alone. */
+  let touched = false;
+  function setTouched(on: boolean) {
+    if (on === touched) return;
+    touched = on;
+    onmoved?.(on);
+  }
 
   // Colours shown now and colours being eased towards, linear RGB per atom.
   let shown = new Float32Array(0);
@@ -305,7 +312,7 @@
 
   function fit(animate: boolean) {
     const to = fitParams();
-    onmoved?.(false);
+    setTouched(false);
     if (!animate || reduce.matches) {
       cam = null;
       apply(to);
@@ -350,9 +357,9 @@
     controls.addEventListener('end', () => (held = false));
     controls.addEventListener('change', () => {
       requestRender();
-      if (held) onmoved?.(true);
+      if (held) setTouched(true);
     });
-    onmoved?.(false);
+    setTouched(false);
     renderer.domElement.style.touchAction = scrolls ? 'pan-y' : 'none';
     cam = null;
     apply(fitParams());
@@ -592,7 +599,7 @@
     const reserve = reserveTop + reserveBottom;
     if (reserve !== lastReserve && camera) {
       lastReserve = reserve;
-      untrack(() => fit(true));
+      untrack(() => touched || fit(true));
     }
   });
 

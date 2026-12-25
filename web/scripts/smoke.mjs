@@ -266,6 +266,30 @@ try {
     if (await shown()) throw new Error('it stayed');
   });
 
+  await step('(l5) a turned device stays turned when the channels in view change', async () => {
+    const p = await browser.newPage();
+    watch(p);
+    await p.setViewport({ width: 1440, height: 900 });
+    await p.goto(new URL('?d=wire&disorder=0&v=channel&e=-5.2', base).href, { waitUntil: 'load' });
+    await status(p);
+    await p.waitForSelector('.viewport canvas', { timeout: 10000 });
+    await new Promise((r) => setTimeout(r, 1000));
+    const [x, y] = await p.$eval('.viewport', (e) => { const r = e.getBoundingClientRect(); return [r.x + 24, r.bottom - 60]; });
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + 90, y, { steps: 4 });
+    await p.mouse.up();
+    const before = !!(await p.$('.channel-pick'));
+    await p.$eval(slider, (e) => e.focus());
+    await p.keyboard.press('PageUp');
+    await p.keyboard.press('PageUp');
+    await p.waitForFunction((b) => !!document.querySelector('.channel-pick') !== b, { timeout: 5000 }, before);
+    await new Promise((r) => setTimeout(r, 500));
+    const kept = await p.$eval('.icon.reset', (e) => getComputedStyle(e).visibility === 'visible');
+    await p.close();
+    if (!kept) throw new Error('the view went back by itself');
+  });
+
   await step('(m) averaging over samples shows a mean and spread', async () => {
     await clickText('[role=tab]', 'Disorder');
     await setRange('disorder', 1);

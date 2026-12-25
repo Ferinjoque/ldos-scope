@@ -9,6 +9,7 @@ docs/result-format.md.
 import base64
 import html
 import json
+import warnings
 
 import numpy as np
 
@@ -122,6 +123,24 @@ def write_result(
         json.dump(out, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def _solve(kwant, syst, energy, shift, params):
+    """The scattering matrix and wave functions at one energy.
+
+    Kwant can hit a singular matrix at an exact energy, such as E = 0 in bilayer
+    graphene. A small shift gets past it, so one point doesn't lose the sweep.
+    """
+    for e in (energy, energy + shift):
+        try:
+            solved = kwant.smatrix(syst, e, params=params), kwant.wave_function(syst, e, params=params)
+        except np.linalg.LinAlgError as err:
+            failure = err
+            continue
+        if e != energy:
+            warnings.warn(f"Kwant could not solve E = {energy:g}, so that point was solved at {e:.9g}", stacklevel=3)
+        return solved
+    raise RuntimeError(f"Kwant could not solve E = {energy:g}. Leave that energy out.") from failure
+
+
 def export_kwant(
     path,
     syst,
@@ -142,7 +161,8 @@ def export_kwant(
     states of every lead over the orbitals of each site, so it leaves out bound
     states that no lead reaches. Bond currents come from the states of
     `lead_in`; turn them off for superconductors, where charge current is not
-    conserved. `labels` go to `write_result`.
+    conserved. They need lattices made with `norbs` and are left out without it.
+    `labels` go to `write_result`.
     """
     import kwant
 
@@ -164,20 +184,24 @@ def export_kwant(
     offsets = np.cumsum([0] + [len(b) for b in blocks])[:-1]
     # Kwant reads a hopping (a, b) as going from b to a.
     operator = None
+    if currents and any(family.norbs is None for family in {site.family for site in syst.sites}):
+        warnings.warn("bond currents are left out, because they need lattices made with norbs, such as "
+                      "kwant.lattice.square(norbs=1)", stacklevel=2)
+        currents = False
     if currents and pairs:
         operator = kwant.operator.Current(syst, where=[(j, i) for i, j in pairs])
         operator = operator.bind(params=params)
 
+    shift = 1e-3 * np.diff(energies).min()
     values, ldos, flow, channels = [], [], [], []
     for energy in energies:
-        s = kwant.smatrix(syst, energy, params=params)
+        s, states = _solve(kwant, syst, energy, shift, params)
         if curve is None:
             values.append(s.transmission(lead_out, lead_in))
             t = s.submatrix(lead_out, lead_in)
             channels.append(np.linalg.svd(t, compute_uv=False) ** 2 if t.size else [])
         else:
             values.append(curve(s))
-        states = kwant.wave_function(syst, energy, params=params)
         density = np.zeros(n)
         for lead in range(len(syst.leads)):
             psi = states(lead)

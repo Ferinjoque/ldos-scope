@@ -157,6 +157,60 @@ def test_kwant_ribbon(tmp_path):
             assert (flow[k] * sign)[across].sum() == pytest.approx(t, abs=1e-4)
 
 
+def test_lattices_without_norbs_export_without_currents(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    lat = kwant.lattice.square()
+    s = kwant.Builder()
+    s[(lat(x, y) for x in range(6) for y in range(3))] = 4
+    s[lat.neighbors()] = -1
+    lead = kwant.Builder(kwant.TranslationalSymmetry((-1, 0)))
+    lead[(lat(0, y) for y in range(3))] = 4
+    lead[lat.neighbors()] = -1
+    s.attach_lead(lead)
+    s.attach_lead(lead.reversed())
+    f = s.finalized()
+    with pytest.warns(UserWarning, match="norbs"):
+        export_kwant(tmp_path / "r.json", f, [1.5, 2.1])
+    d = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
+    assert "current" not in d
+    np.testing.assert_allclose(unpack(d["ldos"]).reshape(2, 18)[0], kwant.ldos(f, 1.5), atol=1e-5)
+
+
+def test_an_energy_kwant_cannot_solve_does_not_lose_the_sweep(tmp_path):
+    kwant = pytest.importorskip("kwant")
+    f = bilayer(kwant)
+    with pytest.raises(np.linalg.LinAlgError):
+        kwant.smatrix(f, 0.0)
+    with pytest.warns(UserWarning, match="could not solve E = 0,"):
+        export_kwant(tmp_path / "r.json", f, [-0.1, 0.0, 0.1])
+    d = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
+    assert d["energies"] == [-0.1, 0, 0.1]
+    assert d["curve"][1] == pytest.approx(kwant.smatrix(f, 1e-4).transmission(1, 0), abs=1e-6)
+
+
+def bilayer(kwant):
+    r = 3**0.5
+    lat = kwant.lattice.general(
+        [(1, 0, 0), (0.5, r / 2, 0)], [(0, 0, 0), (0, 1 / r, 0), (0, 0, 1.4), (0, 1 / r, 1.4)], norbs=1
+    )
+    a, b, c, d = lat.sublattices
+
+    def build(symmetry, inside):
+        s = kwant.Builder(symmetry)
+        s[lat.shape(inside, (0, 0, 0))] = 0
+        for u, v in ((a, b), (c, d)):
+            for cell in ((0, 0), (0, 1), (-1, 1)):
+                s[kwant.builder.HoppingKind(cell, u, v)] = -1
+        s[kwant.builder.HoppingKind((0, 0), a, c)] = -0.2
+        return s
+
+    s = build(None, lambda p: abs(p[0]) < 8 and abs(p[1]) < 4)
+    lead = build(kwant.TranslationalSymmetry((-1, 0, 0)), lambda p: abs(p[1]) < 4)
+    s.attach_lead(lead)
+    s.attach_lead(lead.reversed())
+    return s.finalized()
+
+
 def test_kwant_orbitals_are_summed_per_site(tmp_path):
     kwant = pytest.importorskip("kwant")
     lat = kwant.lattice.chain(norbs=2)

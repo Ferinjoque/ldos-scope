@@ -32,7 +32,7 @@ The [quantum dot tutorial](https://github.com/Ferinjoque/ldos-scope/blob/main/py
 | `params` | parameters of the system, passed to Kwant |
 | `lead_in`, `lead_out` | the pair of leads for the transmission |
 | `curve` | a function of the scattering matrix to plot in place of the transmission |
-| `currents=False` | leaves out bond currents, which superconductors need |
+| `currents=False` | leaves out bond currents, which superconductors need. They are also left out when a lattice was made without `norbs` |
 | `title`, `note` | text shown with the result |
 | `energy_unit`, `length_unit` | labels for the axes, `eV` and `Å` by default |
 | `start` | the energy selected when the file opens |

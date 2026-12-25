@@ -17,15 +17,15 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -35,7 +35,7 @@ jobs:
       - run: pnpm build
         env:
           VITE_SITE_URL: https://ferinjoque.github.io/ldos-scope/
-      - uses: mamba-org/setup-micromamba@v2
+      - uses: mamba-org/setup-micromamba@v3
         with:
           environment-file: try/build-environment.yml
       - name: Add the notebook page that runs Kwant in the browser
@@ -49,7 +49,7 @@ jobs:
           pnpm preview --port 4173 --strictPort &
           for i in $(seq 30); do curl -sf http://localhost:4173/ > /dev/null && break; sleep 1; done
           pnpm smoke:try http://localhost:4173/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
 
@@ -65,4 +65,4 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

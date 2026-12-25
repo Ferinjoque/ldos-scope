@@ -21,7 +21,8 @@ const step = async (name, fn) => {
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: true,
-  args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  // CI has no graphics card. Drawing in software takes the processor from the solver.
+  args: process.env.CI ? ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--no-sandbox', '--enable-gpu'],
 });
 
 const errors = [];

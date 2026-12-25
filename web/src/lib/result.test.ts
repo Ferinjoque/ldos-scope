@@ -34,6 +34,7 @@ describe('parseResult', () => {
     ['a bond to nowhere', { bonds: pack(Uint32Array.of(0, 7)) }, /does not exist/],
     ['values that are not numbers', { ldos: pack(Float32Array.of(1, 2, NaN, 4, 5, 6)) }, /not numbers/],
     ['a short curve', { curve: [1] }, /differ in length/],
+    ['onsite values of the wrong type', { onsite: [1, 2] }, /onsite data is not base64/],
   ])('refuses %s', (_name, change, message) => {
     expect(() => read(change)).toThrow(message);
   });

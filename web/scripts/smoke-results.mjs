@@ -40,6 +40,14 @@ const shoot = async (page, name) => {
   await new Promise((r) => setTimeout(r, 900));
   await page.screenshot({ path: join(shots, `${name}.png`) });
 };
+/** A result of two sites and two energies. */
+const f32 = (...v) => Buffer.from(new Float32Array(v).buffer).toString('base64');
+const sample = (title) => JSON.stringify({ format: 'ldos-scope-result', version: 1, title, energies: [0, 1], curve: [0, 1], positions: f32(0, 0, 0, 1, 0, 0), ldos: f32(1, 2, 3, 4) });
+const folder = mkdtempSync(join(tmpdir(), 'ldos-'));
+const onDisk = (name, content) => {
+  writeFileSync(join(folder, name), content);
+  return join(folder, name);
+};
 const heading = (page, title) => page.waitForFunction((t) => document.querySelector('.result h2')?.textContent === t, { timeout: 15000 }, title);
 const text = (page, selector) => page.$eval(selector, (e) => e.textContent.replace(/\s+/g, ' ').trim());
 const click = async (page, selector, label) => {
@@ -272,6 +280,36 @@ try {
     const went = await p.evaluate(() => window.went);
     await p.close();
     if (!went?.endsWith('/try/')) throw new Error(String(went));
+  });
+
+  await step('a slow link does not replace a file opened meanwhile', async () => {
+    const server = createServer((_, res) => setTimeout(() => {
+      res.setHeader('access-control-allow-origin', '*');
+      res.end(sample('Late result'));
+    }, 2500)).listen(0);
+    const link = `?data=http://localhost:${server.address().port}/late.json`;
+    const q = await open(link);
+    await (await q.waitForSelector('.result-input')).uploadFile(onDisk('early.json', sample('Early result')));
+    await heading(q, 'Early result');
+    const other = await open(link);
+    await click(other, '[role=radio]', 'Zigzag ribbon');
+    await other.waitForSelector('.status[data-state=done]', { timeout: 45000 });
+    await new Promise((r) => setTimeout(r, 3000));
+    const titles = [await text(q, '.result h2'), await other.$('.result')];
+    server.close();
+    await q.close();
+    await other.close();
+    if (titles[0] !== 'Early result' || titles[1]) throw new Error(`the late result took over: ${titles[0]}`);
+  });
+
+  await step('a very long title leaves the device its place', async () => {
+    const q = await open('.');
+    await (await q.waitForSelector('.result-input')).uploadFile(onDisk('long.json', sample('x'.repeat(6000))));
+    await q.waitForSelector('.result h2');
+    const height = await q.$eval('.stage', (e) => e.clientHeight);
+    await q.close();
+    if (height < 250) throw new Error(`the device is ${height} px tall`);
+    return `${height} px`;
   });
 
   await step('no page errors', async () => {

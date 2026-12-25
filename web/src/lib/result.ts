@@ -36,7 +36,8 @@ export const MAX_ENERGIES = 5000;
 const DRAWN = { flat: 1.42, solid: 2.5 };
 
 function bytes(text: unknown, name: string, count: number): ArrayBuffer {
-  if (typeof text !== 'string') throw new Error(`The file has no ${name}.`);
+  if (text === undefined || text === null) throw new Error(`The file has no ${name} data.`);
+  if (typeof text !== 'string') throw new Error(`The ${name} data is not base64 text.`);
   let raw: string;
   try {
     raw = atob(text);

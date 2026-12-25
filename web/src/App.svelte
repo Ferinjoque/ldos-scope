@@ -430,7 +430,12 @@
 
   function setKind(kind: Kind) {
     if (result) closeResult();
-    if (kind === params.kind) return;
+    if (kind === params.kind) {
+      // The device already named here, picked while a linked result is loading.
+      if (!geometry) solve({ ...params, removed: [...params.removed] });
+      stopOpening();
+      return;
+    }
     example = null;
     editing = false;
     importNote = '';
@@ -597,6 +602,7 @@
   /** Back to the simulator, with the device it had before. */
   function closeResult() {
     if (!result) return;
+    stopOpening();
     result = null;
     resultRef = '';
     view = 'ldos';
@@ -616,12 +622,17 @@
   const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   async function openFile(file: File) {
+    stopOpening();
+    const id = fetching;
     resultError = '';
     try {
       if (/\.xyz$/i.test(file.name)) await openXyz(file);
-      else openResult(parseResult(await file.text()));
+      else {
+        const r = parseResult(await file.text());
+        if (id === fetching) openResult(r);
+      }
     } catch (err) {
-      resultError = reason(err);
+      if (id === fetching) resultError = reason(err);
     }
   }
 
@@ -640,7 +651,12 @@
   }
 
   async function fetched(ref: string): Promise<string> {
-    const url = new URL(KWANT.find((k) => k.id === ref)?.url ?? ref, location.href);
+    let url: URL;
+    try {
+      url = new URL(KWANT.find((k) => k.id === ref)?.url ?? ref, location.href);
+    } catch {
+      throw new Error('The link does not hold a valid address.');
+    }
     if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https links can be opened.');
     const res = await fetch(url, { credentials: 'omit' }).catch(() => {
       throw new Error('The file could not be fetched. Its server has to allow other sites to read it (CORS).');
@@ -650,8 +666,15 @@
   }
 
   let fetching = 0;
+  let opening = $state(false);
+  /** Forgets a result still on its way, so it can't replace what the visitor chose since. */
+  function stopOpening() {
+    fetching += 1;
+    opening = false;
+  }
   async function openFrom(ref: string, energy: number | null = null) {
     const id = ++fetching;
+    opening = true;
     try {
       const r = parseResult(await (ref === 'parent' ? fromParent() : fetched(ref)));
       if (id !== fetching) return;
@@ -660,6 +683,8 @@
       if (energy !== null) index = nearest(r.energies, energy);
     } catch (err) {
       if (id === fetching) resultError = reason(err);
+    } finally {
+      if (id === fetching) opening = false;
     }
   }
 
@@ -680,7 +705,7 @@
   const linked = initial.query.get('data');
   if (linked) {
     openFrom(linked, initial.energy).then(() => {
-      if (!result) solve({ ...params, removed: [...params.removed] });
+      if (!result && !geometry) solve({ ...params, removed: [...params.removed] });
     });
   }
 
@@ -693,6 +718,7 @@
       return;
     }
     untrack(() => {
+      stopOpening();
       if (!result) solve(p);
     });
   });
@@ -772,10 +798,17 @@
 
   onMount(() => () => pool?.dispose());
 
+  /** As many decimals as the energy axis shows. */
+  const energyDigits = $derived(Math.max(2, 1 - Math.floor(Math.log10(energies[total - 1] - energies[0]))));
   const fmt = (v: number, d: number) => (v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
   // Enough decimals to tell neighbours apart in the file's own unit.
   const posDigits = $derived(result ? Math.min(6, Math.max(1, 1 - Math.floor(Math.log10(lengthScale * 1.42) + 1e-6))) : 1);
-  const drawnAt = (atom: number, axis: number) => (geometry!.positions[3 * atom + axis] * lengthScale).toFixed(posDigits).replace(/^-(0\.?0*)$/, '$1').replace('-', '−');
+  const drawnAt = (atom: number, axis: number) => {
+    const v = geometry!.positions[3 * atom + axis] * lengthScale;
+    // Positions in metres would all round to zero.
+    const s = lengthScale * 1.42 < 1e-5 && v ? v.toExponential(2) : v.toFixed(posDigits).replace(/^-(0\.?0*)$/, '$1');
+    return s.replaceAll('-', '−');
+  };
   const kinds = (Object.keys(PRESETS) as Kind[]).map((k) => ({ value: k, label: PRESETS[k].label }));
   const views = $derived([
     { value: 'ldos' as const, label: 'LDOS' },
@@ -919,7 +952,9 @@
 
 {#snippet status(cls: string)}
   <p class={cls} data-state={sweepState} data-seconds={seconds ?? undefined}>
-    {#if failure}
+    {#if opening}
+      <span>Loading</span>
+    {:else if failure}
       <span class="error">Solver stopped</span>
     {:else if averaging && seconds !== null && samplesDone < measure.samples}
       <span>Sample <b>{samplesDone}</b> / {measure.samples}</span>
@@ -1052,7 +1087,7 @@
         <button class="btn" type="button" onclick={() => (params = defaults(params.kind))}>Reset this device</button>
       </div>
     {:else if inGap}
-      <p class="notice quiet">No states at {fmt(energies[shownIndex], 2)} {unit}{result ? '' : ', inside a band gap'}.</p>
+      <p class="notice quiet">No states at {fmt(energies[shownIndex], energyDigits)} {unit}{result ? '' : ', inside a band gap'}.</p>
     {:else if view === 'channel' && chHere && openChannels.length === 0 && !(curve[index] > 0)}
       <p class="notice quiet">No open channels at {fmt(eHere, 2)} eV.</p>
     {/if}
@@ -1074,10 +1109,10 @@
         </div>
         <div class="density"><dt>{view === 'channel' ? '|ψ|²' : 'LDOS'}</dt><dd>{figure(values[readAtom], 3)}{view === 'channel' ? '' : ` /${unit}`}</dd></div>
         {#if geometry.onsite[readAtom] !== 0}
-          <div class="onsite"><dt>Onsite</dt><dd>{fmt(geometry.onsite[readAtom], 2)} {unit}</dd></div>
+          <div class="onsite"><dt>Onsite</dt><dd>{figure(geometry.onsite[readAtom], 2)} {unit}</dd></div>
         {/if}
         {#if view === 'ldos' && shownIndex !== index}
-          <div><dt>Shown at</dt><dd>{fmt(energies[shownIndex], 2)} {unit}</dd></div>
+          <div><dt>Shown at</dt><dd>{fmt(energies[shownIndex], energyDigits)} {unit}</dd></div>
         {/if}
       </dl>
     {/if}
@@ -1663,7 +1698,23 @@
     min-height: 180px;
     padding-top: 0;
   }
+  /* A long title or note scrolls, so it can't push the device off the screen. */
+  @media (min-width: 60.01rem) {
+    .result:not(.example-note) {
+      max-height: 38dvh;
+      overflow-y: auto;
+      /* Room for the shadows of the buttons, which the scroll box would cut. */
+      margin: 0 -8px -12px;
+      padding: var(--space-md) 8px 12px;
+    }
+  }
   .result h2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+    overflow-wrap: anywhere;
     font-size: 15px;
     font-weight: 600;
     line-height: 1.3;

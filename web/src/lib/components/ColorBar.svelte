@@ -26,6 +26,7 @@
 
 <style>
   .bar {
+    container-type: inline-size;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: auto auto;
@@ -56,5 +57,16 @@
     font-size: 11px;
     color: var(--color-muted);
     font-variant-numeric: tabular-nums;
+  }
+  /* With little room the name goes above, so the numbers don't run together. */
+  @container (max-width: 13.5rem) {
+    .name,
+    .ramp,
+    .ticks {
+      grid-column: 1 / -1;
+    }
+    .name {
+      grid-row: 1;
+    }
   }
 </style>

@@ -198,6 +198,25 @@ def test_kwant_stray_site_at_an_exact_energy(tmp_path):
     assert d["curve"][1] == pytest.approx(kwant.smatrix(square_wire(kwant).finalized(), 0.8).transmission(1, 0), abs=1e-2)
 
 
+def test_kwant_band_edge_of_a_lead(tmp_path):
+    """The graphene leads of Kwant's tutorial, where E = -0.1 falls on the edge of a flat band."""
+    kwant = pytest.importorskip("kwant")
+    graphene = kwant.lattice.general([(1, 0), (0.5, 3**0.5 / 2)], [(0, 0), (0, 1 / 3**0.5)], norbs=1)
+    syst = kwant.Builder()
+    syst[graphene.shape(lambda p: abs(p[0]) < 4 and abs(p[1]) < 4, (0, 0))] = -0.1
+    syst[graphene.neighbors()] = -1
+    lead = kwant.Builder(kwant.TranslationalSymmetry((-1, 0)))
+    lead[graphene.shape(lambda p: abs(p[1]) < 4, (0, 0))] = -0.1
+    lead[graphene.neighbors()] = -1
+    syst.attach_lead(lead)
+    syst.attach_lead(lead.reversed())
+    energies = np.linspace(-0.5, 0.5, 41)
+    with pytest.warns(UserWarning, match="could not solve"):
+        export_kwant(tmp_path / "edge.json", syst.finalized(), energies)
+    curve = json.loads((tmp_path / "edge.json").read_text())["curve"]
+    assert len(curve) == 41 and np.isfinite(curve).all()
+
+
 def test_kwant_one_lead_with_a_curve(tmp_path):
     kwant = pytest.importorskip("kwant")
     s = square_wire(kwant)

@@ -127,15 +127,17 @@ def _solve(kwant, syst, energy, shift, params):
     """The scattering matrix and wave functions at one energy.
 
     Kwant can hit a singular matrix at an exact energy, such as E = 0 in bilayer
-    graphene or the onsite energy of a stray site. A small shift gets past it,
-    so one point doesn't lose the sweep.
+    graphene or the onsite energy of a stray site. At a band edge of a lead it
+    can also find a mode that doesn't move and give up. A small shift gets past
+    both, so one point doesn't lose the sweep.
     """
     for e in (energy, energy + shift):
         try:
             solved = kwant.smatrix(syst, e, params=params), kwant.wave_function(syst, e, params=params)
         except (np.linalg.LinAlgError, RuntimeError) as err:
-            # MUMPS and SciPy report a singular matrix as a RuntimeError.
-            if not isinstance(err, np.linalg.LinAlgError) and "singular" not in str(err).lower():
+            # MUMPS and SciPy report a singular matrix as a RuntimeError, and Kwant a mode that doesn't move.
+            known = ("singular", "zero velocity", "flat band")
+            if not isinstance(err, np.linalg.LinAlgError) and not any(k in str(err).lower() for k in known):
                 raise
             failure = err
             continue

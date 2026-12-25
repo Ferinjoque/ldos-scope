@@ -15,7 +15,8 @@
     "smoke:results": "node scripts/smoke-results.mjs",
     "smoke:try": "node scripts/smoke-try.mjs",
     "bench": "node scripts/bench.mjs",
-    "brand": "node scripts/brand.mjs"
+    "brand": "node scripts/brand.mjs",
+    "media": "node scripts/media.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

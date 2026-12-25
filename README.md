@@ -1,6 +1,7 @@
 <h1><img src="web/brand/mark.svg" width="34" height="32" alt="" valign="middle"> ldos-scope</h1>
 
 [![CI](https://github.com/Ferinjoque/ldos-scope/actions/workflows/ci.yml/badge.svg)](https://github.com/Ferinjoque/ldos-scope/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/ldos-export?label=PyPI&color=informational)](https://pypi.org/project/ldos-export/)
 [![License](https://img.shields.io/badge/license-MIT-informational)](LICENSE.md)
 [![Rust](https://img.shields.io/badge/Rust-2024%20edition-b7410e?logo=rust)](crates)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-SIMD-654ff0?logo=webassembly&logoColor=white)](crates/negf-wasm)
